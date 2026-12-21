@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+[Match]
+Name=eth1 end1
+Type=ether
+
+[Network]
+Address=192.168.4.100/24
+DHCP=no
+IPv6AcceptRA=no
+LinkLocalAddressing=no
+DNSDefaultRoute=no
+LLMNR=no

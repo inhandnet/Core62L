@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise enrollment with data files and doubles only, never host accounts."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "scripts"))
+from build_image import target_links
+
+
+ROOT = Path(__file__).resolve().parents[1] / "rootfs" / "enroll"
+SCRIPT = ROOT / "usr/local/sbin/core62l-enroll"
+UNITS = ROOT / "etc/systemd/system"
+
+
+class Enrollment(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.config = self.work / "sysconfig.txt"
+
+    def shell(self, code, data="", success=True):
+        # No host credentials or site-specific startup files.
+        guard = """
+set -eu -o pipefail
+source "$1"
+chpasswd() { exit 88; }
+useradd() { exit 88; }
+getent() { exit 88; }
+ssh-keygen() { exit 88; }
+systemctl() { exit 88; }
+sync() { exit 88; }
+"""
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-c", guard + code, "test", str(SCRIPT)],
+            cwd=self.work, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"},
+            input=data, text=True, capture_output=True, timeout=5,
+        )
+        self.assertNotEqual(result.returncode, 88)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 1, result.stderr)
+        return result.stdout
+
+    def parse(self, data=None, success=True):
+        if data is not None:
+            self.config.write_bytes(data)
+        return self.shell(
+            """read_settings sysconfig.txt
+printf '%s|%s|%s' "$user" "$password" "$public_key"
+""", success=success)
+
+    def test_missing_and_blank(self):
+        self.assertEqual(self.parse(), "debian||")
+        self.assertEqual(self.parse(b""), "debian||")
+        self.assertEqual(self.parse(b"# settings\n \t\nuser_name=\n"), "debian||")
+
+    def test_three_keys_and_crlf(self):
+        self.assertEqual(
+            self.parse(b" user_name = tester-2\r\nuser_password=a=b c\r\nuser_ssh_key=public\r\n"),
+            "tester-2|a=b c|public",
+        )
+
+    def test_key_without_username(self):
+        self.assertEqual(self.parse(b"user_ssh_key=one line"), "debian||one line")
+
+    def test_values_are_data(self):
+        self.assertEqual(self.parse(b"user_password=$(touch touched)#abc"), "debian|$(touch touched)#abc|")
+        self.assertFalse((self.work / "touched").exists())
+
+    def test_bad_lines(self):
+        for row in (b"user_name=x\nuser_name=x", b"user_password=\n user_password=y",
+                    b"user_ssh_key=a\nuser_ssh_key=b", b"network=auto", b"export user_name=x",
+                    b"user_name", b"user_password=a\x00b", b"user_password=a\rb",
+                    b"user_password=\x1bfoo", b"#" * 16385, b"user_ssh_key[x]=foo"):
+            with self.subTest(row=row[:25]):
+                self.parse(row, success=False)
+
+    def test_invalid_names(self):
+        for name in (b"root", b"-first", b"..", b"123", b"bad space", b"x" * 32, b"name:x"):
+            with self.subTest(name=name):
+                self.parse(b"user_name=" + name, success=False)
+
+    def test_non_regular_config(self):
+        self.config.symlink_to("missing")
+        self.parse(success=False)
+        self.config.unlink()
+        self.config.mkdir()
+        self.parse(success=False)
+
+    def test_key_shape_and_decoder(self):
+        self.shell("""
+ssh-keygen() { [[ "$*" == '-lf -' ]] && grep -qx 'ssh-ed25519 dGVzdA=='; }
+public_key='ssh-ed25519 dGVzdA== ignored comment'
+check_key
+[[ $public_key == 'ssh-ed25519 dGVzdA==' ]]
+""")
+        for line in ("ssh-ed25519 garbage", "command=x ssh-ed25519 blob", "https://invalid",
+                     "ssh-ed25519 dGVzdA==\nssh-ed25519 dGVzdA=="):
+            with self.subTest(line=line):
+                self.shell("""
+ssh-keygen() { grep -qx 'ssh-ed25519 dGVzdA=='; }
+public_key=$(cat)
+check_key
+""", data=line, success=False)
+
+    def test_password_fallback_and_confirmation(self):
+        self.shell("""
+user=debian password=weak
+chpasswd() { grep -qx 'debian:accepted'; }
+set_password
+[[ ! -v password ]]
+""", data="bad\nmatch\naccepted\naccepted\n")
+        self.shell("""
+user=debian password=
+chpasswd() { return 0; }
+set_password
+""", data="bad\nmismatch\n", success=False)
+
+    def test_existing_account(self):
+        for passwd in ("system", "debian"):
+            with self.subTest(name=passwd):
+                self.shell("""
+state=. user=%s
+getent() { return 0; }
+prepare_user
+""" % passwd, success=False)
+                self.assertFalse((self.work / "pending").exists())
+
+    def test_other_pending_identity(self):
+        (self.work / "pending").write_text("tester " + "a" * 36 + "\n")
+        self.shell("state=. user=debian; prepare_user", success=False)
+        self.shell("""
+state=. user=tester
+getent() { echo 'tester:x:1500:1500:Other:/home/tester:/bin/bash'; }
+prepare_user
+""", success=False)
+
+    def test_boot_mount(self):
+        for m in ("ext4 rw", "vfat ro,noexec", "vfat nosuid,rw,umask=0077"):
+            with self.subTest(m=m):
+                self.shell("""
+findmnt() { echo '%s'; }
+sync() { [[ $1 == -f && $2 == . ]]; }
+check_boot_mount .
+""" % m, success=m.startswith("vfat nosuid"))
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_state_write_and_sync_failure(self):
+        self.shell("state=.; sync() { return 0; }; save_state pending token")
+        self.assertEqual((self.work / "pending").read_text(), "token\n")
+        self.shell("state=.; sync() { return 1; }; save_state configured test", success=False)
+
+    def test_failed_final_sync_leaves_no_ready_marker(self):
+        self.shell("state=.; sync() { [[ $2 != . ]]; }; save_state ready test", success=False)
+        self.assertFalse((self.work / "ready").exists())
+
+    def test_units(self):
+        self.assertEqual(os.readlink(UNITS / "default.target"), "core62l-enroll.target")
+        self.assertEqual(target_links()["etc/systemd/system/sshd-keygen.service"], "/dev/null")
+        unit = (UNITS / "core62l-enroll.service").read_text()
+        self.assertIn("TTYPath=/dev/ttyS0", unit)
+        for key in ("Requires=", "After="):
+            line, = [v for v in unit.splitlines() if v.startswith(key)]
+            self.assertIn("core62l-grow.service", line)
+            self.assertIn("systemd-random-seed.service", line)
+        for unit in ("getty@.service", "serial-getty@.service", "ssh.service", "ssh.socket",
+                     "console-getty.service", "sshd@.service"):
+            dropin = UNITS / (unit + ".d") / "10-core62l-enroll.conf"
+            self.assertIn("ConditionPathExists=/var/lib/core62l-enroll/ready", dropin.read_text())
+
+    def test_policy(self):
+        for path, rules in [
+            ("pam.d/common-password", ["minlen=12", "minclass=3", "maxrepeat=3", "enforce_for_root",
+                                       "pam_pwquality.so", "use_authtok", "yescrypt"]),
+            ("pam.d/common-auth", ["preauth", "authfail", "authsucc"]),
+            ("security/faillock.conf", ["deny = 5", "fail_interval = 900", "unlock_time = 600"]),
+            ("ssh/sshd_config.d/00-core62l.conf", ["MaxAuthTries 3", "PermitRootLogin no",
+                                                 "PermitEmptyPasswords no", "UsePAM yes"]),
+        ]:
+            text = (ROOT / "etc" / path).read_text()
+            for rule in rules:
+                self.assertIn(rule, text)
+        self.assertNotIn("nullok", (ROOT / "etc/pam.d/common-auth").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

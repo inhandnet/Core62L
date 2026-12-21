@@ -1,0 +1,5 @@
+/out/
+/dist/
+/.venv/
+/scripts/__pycache__/
+/tests/__pycache__/

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0+
+#
+# Copyright (C) 2025 Texas Instruments Incorporated - https://www.ti.com/
+#
+
+if TARGET_AM62L3_EVM
+
+config SYS_BOARD
+       default "am62lx"
+
+config SYS_VENDOR
+       default "ti"
+
+config SYS_CONFIG_NAME
+       default "am62l3_evm"
+
+config CORE62L_AM62L32
+	bool "Core62L with dual-core AM62L32"
+	help
+	  Select the dual-core module. The default is the single-core AM62L31.
+	  Use the matching Linux device tree for the fitted processor.
+
+source "board/ti/common/Kconfig"
+
+endif

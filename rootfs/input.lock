@@ -1,0 +1,10 @@
+{
+  "input_tag": "build-input-20261201T000000Z",
+  "file": "debian13-arm64-20261201T000000Z.tar.xz",
+  "sha256": "5dc27dcbe162827128052a931b9b34393481eef96c97ad6d85be0d71d1a29a98",
+  "bytes": 138561060,
+  "tar_sha256": "36c1b1decd9e8fff755b0c61223357b89c0cf2a96722c0bac1813c46cd124391",
+  "tar_bytes": 601896960,
+  "packages_sha256": "c22193d538395dd557aa4637254e2e88d4087581ed2b7d2f6803e0e501dadb51",
+  "snapshot_utc": "20261201T000000Z"
+}
