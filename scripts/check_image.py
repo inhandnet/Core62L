@@ -249,7 +249,17 @@ class Ext4:
         return node
 
 
-def check(file, size, expected, version):
+def identity(candidate=None):
+    if candidate is None:
+        return b"PRODUCT=Core62L\nSTATUS=DEVELOPMENT_UNTESTED\n"
+    version, commit = candidate
+    require(re.fullmatch(r"V(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version),
+            "invalid candidate version")
+    require(re.fullmatch(r"[a-f0-9]{40}", commit), "invalid source commit")
+    return f"PRODUCT=Core62L\nVERSION={version}\nSOURCE_COMMIT={commit}\n".encode("ascii")
+
+
+def check(file, size, expected, version, candidate=None):
     require(os.fstat(file.fileno()).st_size == size, "raw image length")
     mbr = region(file, 0, size)(0, 512)
     disk = u32(mbr, 440)
@@ -267,7 +277,7 @@ def check(file, size, expected, version):
     root.lookup("/usr/lib/modules/" + version, True)
     root.content(root.lookup("/usr/lib/modules/" + version + "/modules.dep"), 8*MIB)
     release = root.content(root.lookup("/etc/core62l-release"), 65536)
-    require(b"core62l" in release.lower(), "product release file")
+    require(release == identity(candidate), "unexpected image version or source commit")
     fstab = root.content(root.lookup("/etc/fstab"), 65536)
     rows = [x.partition(b"#")[0].decode().split() for x in fstab.splitlines()]
     rows = [row for row in rows if row]
@@ -283,11 +293,15 @@ def main():
     parser.add_argument("--components", type=Path, required=True)
     parser.add_argument("--image", type=Path)
     parser.add_argument("--size-mib", type=int, default=2048)
+    parser.add_argument("--candidate", nargs=2, metavar=("VERSION", "COMMIT"),
+                        help="verify the exact candidate identity instead of a development build")
     args = parser.parse_args()
+    if args.candidate and not args.image:
+        parser.error("--candidate requires --image")
     expected, version = references(args.components)
     if args.image:
         with regular(args.image) as file:
-            print("PASS", check(file, args.size_mib*MIB, expected, version))
+            print("PASS", check(file, args.size_mib*MIB, expected, version, args.candidate))
     else:
         print("PASS components only", version, expected)
 

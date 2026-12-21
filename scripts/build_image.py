@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Build a development image without mounting or opening a block device."""
+"""Build a disk file without mounting or opening a block device. CLI builds are for development."""
 import argparse
 import datetime
 import hashlib
@@ -120,7 +120,7 @@ def kernel_inputs(ci):
     return result
 
 
-def augment(tree, meta, ci, module_root, version, checksums):
+def augment(tree, meta, ci, module_root, version, checksums, candidate=None):
     def directory(k):
         if k == ".":
             return
@@ -139,7 +139,7 @@ def augment(tree, meta, ci, module_root, version, checksums):
         meta[k] = (stat.S_IFREG|0o644, 0, 0, w8.sha(data))
 
     put("etc/fstab", f"PARTUUID={DISK:08x}-02 / ext4 defaults 0 1\nPARTUUID={DISK:08x}-01 /boot/firmware vfat nosuid,nodev,noexec,umask=0077 0 2\n".encode())
-    put("etc/core62l-release", b"PRODUCT=Core62L\nSTATUS=DEVELOPMENT_UNTESTED\n")
+    put("etc/core62l-release", w8.identity(candidate))
     directory("boot/firmware")
     docs = "usr/share/doc/core62l/"
     for license_file in ["LICENSE", "THIRD-PARTY-NOTICES.md", "LICENSES/LICENSE.ti",
@@ -409,7 +409,7 @@ def read_input(path, target):
     return cfg
 
 
-def build(ci, source):
+def build(ci, source, candidate=None):
     cmd("/usr/bin/python3", "-IB", HERE / "check_memory.py", ci)
     expected, version = w8.references(ci)
     need(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-core62l", version), "kernel version")
@@ -423,7 +423,7 @@ def build(ci, source):
         cmd("bash", HERE/"stage-modules.sh", ci/"linux", Path.cwd()/"modules")
         tree = Path(d)
         meta = unpack(archive, tree)
-        count = augment(tree, meta, ci, Path("modules/usr/lib/modules"),version,checksums)
+        count = augment(tree, meta, ci, Path("modules/usr/lib/modules"),version,checksums,candidate)
         need(count == len((ci/"linux/modules.order").read_text().splitlines()), "module count")
         logical = hashlib.sha256(json.dumps(meta,sort_keys=True).encode()).hexdigest()
         print(now(), "logical content SHA256", logical, flush=True)
@@ -434,9 +434,11 @@ def build(ci, source):
         "-n", "BOOT", "-C", "fat.part", "65536")
     cmd("mcopy", "-m", "-i", "fat.part", *(ci/"boot"/f for f in w8.LOADERS), "sysconfig.txt", "::")
     cmd("fsck.fat", "-n", "fat.part")
-    raw = Path("core62l-development.img")
+    label = candidate[0] if candidate else "development"
+    raw = Path(f"core62l-{label}.img")
     combine(raw)
-    cmd(sys.executable, "-I", "-B", HERE/"check_image.py", "--components", ci, "--image", raw)
+    cmd(sys.executable, "-I", "-B", HERE/"check_image.py", "--components", ci, "--image", raw,
+        *(["--candidate", *candidate] if candidate else []))
     with w8.regular(raw) as file:
         file.seek(MIB)
         for part in ("fat.part","root.part"):
@@ -448,14 +450,35 @@ def build(ci, source):
     raw_hash = digest(raw)
     with lzma.open(compressed) as stream:
         need(hashlib.file_digest(stream,"sha256").hexdigest()==raw_hash, "decoded image mismatch")
-    report = {"warning": NOTICE.strip(), "version":version, "files":len(meta), "modules":count,
+    warning = "Pending board tests and release approval." if candidate else NOTICE.strip()
+    report = {"warning": warning, "version":version, "files":len(meta), "modules":count,
               "component_manifest_sha256":digest(ci/"components.sha256"),
               "logical_sha256":logical, "components":expected, "rootfs":cfg,
               "sha256":{str(raw):raw_hash,str(compressed):digest(compressed)},
               "bytes":compressed.stat().st_size, "uncompressedBytes":raw.stat().st_size,
               "imageStructure":True, "hardwareBootTest":False}
+    if candidate:
+        report.update(candidate=candidate[0], sourceCommit=candidate[1])
     Path("verified.json").write_text(json.dumps(report,indent=2)+"\n")
-    print(now(), "PASS development image structure", report)
+    print(now(), "PASS image structure", report)
+
+
+def assemble(components, rootfs, output, candidate=None):
+    need(os.getuid()!=0 and os.geteuid()!=0, "unprivileged user only")
+    w8.identity(candidate)
+    ci = components.resolve(strict=True)
+    source = rootfs.absolute()
+    os.umask(0o077)
+    output.mkdir(mode=0o700)
+    os.chdir(output)
+    os.environ.update(TMPDIR=str(Path.cwd()), TZ="UTC", LC_ALL="C.UTF-8",
+                      PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+    if candidate is None:
+        Path("DO-NOT-FLASH.txt").write_text(NOTICE)
+    else:
+        Path("PENDING-VALIDATION.txt").write_text(
+            "Candidate only. Board tests require authorization. Do not distribute.\n")
+    build(ci, source, candidate)
 
 
 def main():
@@ -464,16 +487,7 @@ def main():
     parser.add_argument("--rootfs", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    need(os.getuid()!=0 and os.geteuid()!=0, "unprivileged user only")
-    ci = args.components.resolve(strict=True)
-    source = args.rootfs.absolute()
-    os.umask(0o077)
-    args.output.mkdir(mode=0o700)
-    os.chdir(args.output)
-    os.environ.update(TMPDIR=str(Path.cwd()), TZ="UTC", LC_ALL="C.UTF-8",
-                      PATH="/usr/bin:/bin:/usr/sbin:/sbin")
-    Path("DO-NOT-FLASH.txt").write_text(NOTICE)
-    build(ci,source)
+    assemble(args.components, args.rootfs, args.output)
 
 
 if __name__ == "__main__":
