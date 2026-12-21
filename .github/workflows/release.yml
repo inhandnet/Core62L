@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Check release tag
+"on":
+  push:
+    tags: ['V*']
+permissions:
+  contents: read
+jobs:
+  tag:
+    if: github.repository == 'inhandnet/Core62L' && github.actor_id == '49704703' && github.triggering_actor == github.actor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            scripts
+      - name: Check source and generate release notes
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y python3-yaml
+          /usr/bin/python3 -B scripts/release_gate.py tag
+          /usr/bin/python3 -B scripts/changelog.py --version "$VERSION" --output "$RUNNER_TEMP/notes"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          path: ${{ runner.temp }}/notes/
+          name: version-notes
+          if-no-files-found: error
+          retention-days: 7

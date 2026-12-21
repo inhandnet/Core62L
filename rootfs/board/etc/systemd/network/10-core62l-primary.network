@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+[Match]
+Name=eth0 end0
+Type=ether
+
+[Network]
+DHCP=ipv4

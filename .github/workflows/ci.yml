@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+name: CI
+"on":
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+    inputs:
+      build_image:
+        description: Build and verify a development image using the pinned Debian input
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  commit-message:
+    name: commit-message
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            .githooks
+            rootfs
+            scripts
+            tests
+            board-support/ti-u-boot-2026.01+git/board/ti/am62lx
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y python3-yaml gnupg fdisk gcc libc6-dev libfdt-dev zlib1g-dev device-tree-compiler
+      - name: Check hook and policy tests
+        run: |
+          test -x .githooks/commit-msg
+          sh -n .githooks/commit-msg
+          /usr/bin/python3 -B -m unittest discover -s tests -v
+      - name: Check the PR title and every proposed commit
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          /usr/bin/python3 -B scripts/commit_policy.py --title="$PR_TITLE"
+          /usr/bin/python3 -B scripts/commit_policy.py --range "$BASE" "$HEAD"
+      - name: Check every new commit on master
+        if: github.event_name == 'push'
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: /usr/bin/python3 -B scripts/commit_policy.py --range "$BASE" "$HEAD"
+
+  validate-release:
+    runs-on: ubuntu-24.04
+    needs: commit-message
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          sparse-checkout: |
+            .github
+            scripts
+      - name: Generate both changelogs from the proposed linear history
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y python3-yaml gnupg
+          /usr/bin/python3 -B scripts/changelog.py --preview --ref HEAD --output "$RUNNER_TEMP/notes"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: changelog-preview
+          path: ${{ runner.temp }}/notes/
+          retention-days: 7
+          if-no-files-found: error
+
+  build-bsp:
+    runs-on: ubuntu-24.04
+    needs: commit-message
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up the build host and verify the compiler
+        run: |
+          bash scripts/ci-prepare-host.sh
+          gcc=$(bash scripts/setup-toolchain.sh "$RUNNER_TEMP/compiler")
+          echo "CROSS_COMPILE=${gcc%gcc}" >> "$GITHUB_ENV"
+      - name: Build and inspect target components
+        env:
+          OUT: ${{ runner.temp }}/build
+        run: |
+          export PATH="/usr/bin:/bin:$PATH"
+          bash scripts/build-bsp.sh
+      - name: Verify a development image and its SPDX inventory locally
+        if: github.event_name == 'workflow_dispatch' && inputs.build_image == true
+        run: |
+          export PATH="/usr/bin:/bin:$PATH"
+          /usr/bin/python3 -IB scripts/ci_image.py --download \
+            --components "$RUNNER_TEMP/build" --output "$RUNNER_TEMP/image"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: component-checksums
+          path: ${{ runner.temp }}/build/components.sha256
+          retention-days: 7
+          if-no-files-found: error

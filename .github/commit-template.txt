@@ -1,0 +1,10 @@
+# type(scope): describe the change in English
+# Example: fix(image): preserve file ownership
+#
+# Keep the title within 72 characters. Leave one blank line before optional
+# details. The title is the default release note in both language files.
+#
+# For a localized changelog, leave a blank line after the subject and add
+# Message:
+#   en: "Summarize the change in English."
+#   zh: "用中文说明本次改动。"

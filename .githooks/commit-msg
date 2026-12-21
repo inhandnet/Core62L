@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+exec python3 -B scripts/commit_policy.py --file "$1"

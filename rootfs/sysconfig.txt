@@ -1,0 +1,5 @@
+# Core62L first boot. Account fields only. Use the local serial console
+# for the password to avoid storing it on the boot volume.
+# user_name=debian
+# user_password=
+# user_ssh_key=

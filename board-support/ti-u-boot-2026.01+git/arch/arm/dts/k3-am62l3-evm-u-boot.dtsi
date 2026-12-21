@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (C) 2024 Texas Instruments Incorporated - https://www.ti.com/
+ */
+
+#include "k3-am62l3-evm-binman.dtsi"
+
+&scmi {
+	bootph-all;
+};
+
+&cbass_main {
+	system-controller {
+		compatible = "ti,am62l-sci";
+		ti,host-id = <12>;
+		bootph-all;
+	};
+};
+
+/* SPL reads the next stage from eMMC or SD and uses UART0. */
+&core62l_uart0_pins_default {
+	bootph-all;
+};
+
+&core62l_mmc0_pins_default {
+	bootph-all;
+};
+
+&core62l_mmc1_pins_default {
+	bootph-all;
+};
+
+&uart0 {
+	bootph-all;
+};
+
+&sdhci0 {
+	bootph-all;
+};
+
+&sdhci1 {
+	bootph-all;
+};
+
+&gpio0 {
+	bootph-all;
+};
+
+&core62l_gpio0_pins_default {
+	bootph-all;
+};
+
+&core62l_wdt_pins_default {
+	bootph-all;
+};
+
+&gpio_wdt {
+	bootph-all;
+};

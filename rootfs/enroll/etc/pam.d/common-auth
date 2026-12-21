@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+auth requisite pam_faillock.so preauth silent
+auth [success=1 default=bad] pam_unix.so
+auth [default=die] pam_faillock.so authfail
+auth sufficient pam_faillock.so authsucc
+auth required pam_deny.so

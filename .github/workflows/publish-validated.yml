@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Verify or publish an approved draft
+"on":
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Annotated version tag
+        required: true
+        type: string
+      release_id:
+        description: Numeric draft ID
+        required: true
+        type: string
+      image_sha256:
+        description: SHA-256 of the image actually tested
+        required: true
+        type: string
+      manifest_sha256:
+        description: SHA-256 of the independently approved SHA256SUMS
+        required: true
+        type: string
+      publish:
+        description: Make the approved draft public after verification
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: core62l-release
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'inhandnet/Core62L' && github.actor_id == '49704703' && github.triggering_actor == github.actor && github.ref == 'refs/heads/master' && github.run_attempt == 1 && inputs.publish == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            scripts
+            release
+      - name: Install validation dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y python3-yaml gpgv
+      - name: Check the draft without write permission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          IMAGE_SHA256: ${{ inputs.image_sha256 }}
+          MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+        run: /usr/bin/python3 -B scripts/release_gate.py verify
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'inhandnet/Core62L' && github.actor_id == '49704703' && github.triggering_actor == github.actor && github.ref == 'refs/heads/master' && github.run_attempt == 1 && inputs.publish == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            scripts
+            release
+      - name: Install validation dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y python3-yaml gpgv
+      - name: Recheck all evidence and publish the approved draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          IMAGE_SHA256: ${{ inputs.image_sha256 }}
+          MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+        run: /usr/bin/python3 -B scripts/release_gate.py publish
