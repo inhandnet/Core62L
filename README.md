@@ -308,6 +308,38 @@ the image for local review. Check the exact compressed digest. Independent
 builds can produce different disk digests even when the installed files
 match. Never transfer a hardware result between different images.
 
+### Build a versioned candidate for board testing
+
+For release maintainers only. Use a separate clean checkout of the exact
+reviewed commit, including no ignored build files. Use the same Ubuntu
+dependencies as above, the two original locked archives and a fresh path
+outside the checkout. Substitute the actual paths and intended version.
+The script installs the verified compiler, rebuilds every component and
+assembles a fresh disk. It uses the same public boot development fixtures,
+intended only for compatible hardware. Confirm the device security type
+and loader suitability before requesting permission for any board work.
+
+```bash
+work="$HOME/core62l-candidate-1"
+export JOBS=4
+/usr/bin/python3 -IB scripts/build_candidate.py --version V1.0.0 \
+  --toolchain /path/to/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz \
+  --rootfs /path/to/debian13-arm64-20261201T000000Z.tar.xz --output "$work"
+(cd "$work" && sha256sum --check candidate.sha256)
+/usr/bin/python3 -IB scripts/check_image.py --components "$work/components" \
+  --image "$work/image/core62l-V1.0.0.img" --candidate V1.0.0 "$(git rev-parse HEAD)"
+```
+
+The candidate has `VERSION` and `SOURCE_COMMIT` in `/etc/core62l-release`.
+The build checks both fields against the raw disk. Under `$work/image`,
+keep `core62l-V1.0.0.img.xz`, the SPDX inventory, `packages.tsv` and
+`verified.json` together. The receipt records `hardwareBootTest: false`.
+No tag, draft, upload, signature or hardware operation is performed.
+For an approved draft only the exact compressed disk is staged first.
+Test the downloaded draft bytes and keep that same digest through signing.
+Never rename a development image into a candidate or publish the build tree.
+See [the release procedure](RELEASING.md).
+
 <a id="partition"></a>
 
 ## 9. SD layout and preflight checks

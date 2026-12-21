@@ -79,8 +79,14 @@ def document(version, kernel, checksum, manifest, created):
 
 def generate(folder, version):
     report = json.loads(image.read(folder/"verified.json", image.MIB))
-    raw = folder/"core62l-development.img"
-    compressed = folder/"core62l-development.img.xz"
+    candidate = None
+    if "candidate" in report:
+        candidate = (report["candidate"], report["sourceCommit"])
+    expected = image.identity(candidate)
+    image.require(version == (candidate[0] if candidate else "development"),
+                  "inventory version does not match the built image")
+    raw = folder/f"core62l-{version}.img"
+    compressed = folder/f"core62l-{version}.img.xz"
     image.require(report["imageStructure"] is True and report["uncompressedBytes"]==2048*image.MIB,
                   "image was not verified")
     checksum = digest(compressed)
@@ -90,6 +96,8 @@ def generate(folder, version):
         mbr = stream.read(512)
         size = image.u32(mbr,474)*512
         fs = image.Ext4(image.region(stream,image.u32(mbr,470)*512,size),size)
+        image.require(fs.content(fs.lookup("/etc/core62l-release"), 65536) == expected,
+                      "image identity mismatch")
         status = fs.content(fs.lookup("/var/lib/dpkg/status"),32*image.MIB).decode()
         inventory = audit_rootfs.packages(status)
     image.require(inventory.encode()==image.read(folder/"packages.tsv",8*image.MIB)

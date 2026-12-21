@@ -290,6 +290,35 @@ sha256sum "$img/core62l-development.img.xz"
 完全相同，重新组装后的磁盘摘要仍可能不同。不得把上一份镜像的板测结果
 沿用到新镜像。
 
+### 为板测构建带版本的候选固件
+
+本节供版本维护者使用。另取经过审核的完整 Git 提交，在独立、干净的
+工作区操作。包括 Git 忽略的生成文件在内，工作区不能有额外文件。
+按前文安装 Ubuntu 依赖，准备两份锁定的原始归档，选择仓库之外的
+新目录。请替换示例中的实际路径和目标版本。脚本校验并安装工具链，
+从头编译全部组件并组装新镜像。启动链仍使用上游公开的开发测试输入，
+仅适用于兼容硬件。申请板测前请核对器件安全类型和加载器适用性。
+
+```bash
+work="$HOME/core62l-candidate-1"
+export JOBS=4
+/usr/bin/python3 -IB scripts/build_candidate.py --version V1.0.0 \
+  --toolchain /path/to/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz \
+  --rootfs /path/to/debian13-arm64-20261201T000000Z.tar.xz --output "$work"
+(cd "$work" && sha256sum --check candidate.sha256)
+/usr/bin/python3 -IB scripts/check_image.py --components "$work/components" \
+  --image "$work/image/core62l-V1.0.0.img" --candidate V1.0.0 "$(git rev-parse HEAD)"
+```
+
+候选镜像的 `/etc/core62l-release` 写入 `VERSION` 和 `SOURCE_COMMIT`，
+构建后会从整盘文件反读核验。请在 `$work/image` 内保留
+`core62l-V1.0.0.img.xz`、SPDX 清单、`packages.tsv` 和 `verified.json`。
+构建记录中的 `hardwareBootTest` 仍为 `false`。脚本不创建标签或草稿，
+不上传、签名或操作硬件。经批准建草稿时先只附同一份压缩镜像，
+从草稿下载并核对摘要后再申请板测。签发必须使用实际通过板测的同一件。
+禁止把开发镜像改名充当候选固件，禁止上传整个构建目录。
+详见[发布流程](RELEASING.md)。
+
 <a id="partition"></a>
 
 ## 9. SD 分区布局与写卡前核对
