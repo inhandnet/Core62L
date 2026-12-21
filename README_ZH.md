@@ -9,7 +9,60 @@ Core62L-EVM 开发底板组成。当前开发目标为 TI AM62L31、1 GiB DDR4 �
 本仓库维护板级源代码、构建与验证脚本、系统配置和发布流程。
 开发指南和产品资料由独立文档仓库维护。
 
-## 1. 获取源码
+<a id="contents"></a>
+
+## 目录
+
+1. [仓库结构与构建路线](#overview)
+2. [主机环境与获取源码](#setup)
+3. [工具链与完整构建](#full)
+4. [分步编译 · TF-A 与 OP-TEE](#firmware)
+5. [U-Boot、SPL 与启动分区](#uboot)
+6. [Linux RT、设备树与模块](#kernel)
+7. [组件校验与排查](#verify)
+8. [Debian 13 开发镜像](#image)
+9. [SD 分区布局与写卡前核对](#partition)
+10. [首次启动与板级验证](#board)
+11. [本地检查、GitHub Actions 与正式发布](#ci)
+
+<a id="overview"></a>
+
+## 1. 仓库结构与构建路线
+
+本 BSP 面向 Core62L 核心板及其配套底板。所有命令从仓库根目录运行。
+完整编译与分步编译是两条独立路线。请为每条路线使用独立的输出目录，
+后续核验及组装镜像始终引用同一套组件。
+
+| 目标 | 入口 | 结果 |
+| --- | --- | --- |
+| 一次编译启动链和内核 | [完整构建](#full) | 加载器、内核、设备树、模块和摘要 |
+| 快速核对设备树修改 | [Linux](#kernel) | 生成并检查 DTB |
+| 排查启动链的某个阶段 | [固件](#firmware) 和 [U-Boot](#uboot) | 各阶段有独立的中间文件 |
+| 组装开发镜像 | [SD 镜像](#image) | 另需与输入锁一致的 Debian 压缩包 |
+| 核对拟提交的修改 | [CI 与发布](#ci) | 测试、双语变更记录预览和构建检查 |
+
+本仓库构建的是开发件。使用硬件前请先到 [Releases](https://github.com/inhandnet/Core62L/releases)
+确认正式版本、硬件适用范围和校验清单。
+
+### 脚本在哪里
+
+TI SDK 中常见的 `bin/` 构建入口，在这里集中于 `scripts/`。工具链安装入口为
+[setup-toolchain.sh](scripts/setup-toolchain.sh)，统一构建入口为
+[build-bsp.sh](scripts/build-bsp.sh)。交叉编译器安装后的 `bin/` 存放可执行文件。
+
+| 目录 | 用途 |
+| --- | --- |
+| [board-support](board-support/) | TI 源码、Core62L 板级差异和两件必需的 TI 固件 |
+| [configs](configs/) | 硬件和系统运行所需的内核配置片段 |
+| [rootfs](rootfs/) | Debian 输入锁、首次登记、网络和系统服务 |
+| [scripts](scripts/) | 工具链、交叉编译、镜像检查与发行验证 |
+| [tests](tests/) | 主机端测试，包含阻止错误发布的反例 |
+| [.github/workflows](.github/workflows/) | CI、版本标签检查、经批准的草稿发布 |
+| [.githooks](.githooks/) | 本地提交信息检查 |
+
+<a id="setup"></a>
+
+## 2. 主机环境与获取源码
 
 使用支持符号链接、区分大小写的 Linux 文件系统。源码、工具链和输出
 路径均不能有空格。制作变更记录时需要完整的 Git 历史和标签。
@@ -24,71 +77,338 @@ git config --local commit.template .github/commit-template.txt
 提交标题使用英文约定式格式，例如 `fix(boot): check the module identity`。
 建议在提交正文中使用模板里的双语摘要。PR 标题和每个提交都会在 CI 中检查。
 
-## 2. 编译启动组件与 Linux
-
-推荐使用独立的 Ubuntu 24.04 x86-64 构建环境。先审阅依赖安装脚本，
-安装软件包需要管理员权限。其余步骤使用普通用户。工具链和开发测试
-输入按固定摘要校验。开发输入仅用于本机验证，不具有生产签名效力。
+推荐使用独立的 Ubuntu 24.04 x86-64 环境。构建使用普通用户权限，
+仅主机依赖安装脚本需要 sudo。先审阅安装内容，检查可用磁盘空间，
+为工具链、内核对象、临时文件与镜像预留空间。单个未压缩开发镜像为 2 GiB。
 
 ```bash
+uname -m
+df -h .
+git status --short --branch
+cat scripts/ci-prepare-host.sh
 bash scripts/ci-prepare-host.sh
+```
+
+请先安装 Git 和 CA 证书再克隆。后续使用 Bash 和系统 Python，退出
+Python 虚拟环境，另为本地测试安装 GnuPG。执行以下各步骤时，
+请在第一条失败的命令处停下排查，避免误用上次构建的文件。
+
+<a id="full"></a>
+
+## 3. 工具链与完整构建
+
+安装脚本校验 Arm GNU Toolchain 15.2.Rel1 AArch64 归档的 SHA-256，
+成功后输出编译器绝对路径。交叉编译前缀末尾需要保留连字符。
+以下命令请在同一终端依次执行。
+
+```bash
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 gcc=$(bash scripts/setup-toolchain.sh "$PWD/out/compiler")
 export CROSS_COMPILE="${gcc%gcc}"
-OUT="$PWD/out/build-1" JOBS=4 bash scripts/build-bsp.sh
-(cd out/build-1 && sha256sum --check --quiet components.sha256)
+"${CROSS_COMPILE}gcc" -dumpmachine
+"${CROSS_COMPILE}gcc" -dumpfullversion
+export JOBS=4
+export OUT="$PWD/out/build-1"
+bash scripts/build-bsp.sh
+(cd "$OUT" && sha256sum --check --quiet components.sha256)
 ```
 
-每次选择全新的输出目录。主要文件如下。
-
-| 路径 | 内容 |
-| --- | --- |
-| `board-support/` | TI Linux RT、U-Boot、TF-A、OP-TEE 及必要的 TI 固件 |
-| `configs/` | 硬件和系统运行所需的内核配置片段 |
-| `rootfs/` | 系统输入锁、首次启动及板级配置 |
-| `out/build-1/boot/` | 启动阶段组件、tiboot3.bin、tispl.bin、u-boot.img |
-| `out/build-1/linux/` | 内核 Image、设备树和模块 |
-| `out/build-1/components.sha256` | 构建结果校验清单 |
-
-沿用 TI 的设备树文件名和构建目标，内容已适配 Core62L。不要将这些
-中间产物直接当作整盘镜像烧录，也不要安装到 TI 原厂评估板。
-
-## 3. 在本地核验开发镜像
-
-使用与 [输入锁](rootfs/input.lock) 一致的 Debian 13 arm64 压缩包。
-缺少该包时可独立完成组件编译。把示例中的路径换成已核实的本地文件。
+预期目标为 `aarch64-none-linux-gnu`，编译器版本为 15.2.x。
+内存不足时降低 JOBS。脚本会拒绝覆盖旧构建，再次完整编译时请换用新的
+OUT 路径。重新打开终端后，可以直接复用已经装好的工具链。
 
 ```bash
-/usr/bin/python3 -IB scripts/ci_image.py --components out/build-1 \
-  --rootfs /path/to/debian13-arm64-20261201T000000Z.tar.xz --output out/image-1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
+"${CROSS_COMPILE}gcc" --version
 ```
 
-验证程序检查分区、模块、文件和压缩前后的一致性，生成 2 GiB 原始镜像、
-压缩文件、软件包清单、SPDX 清单及结构校验记录。开发件未经实板验收，
-请勿烧录或分发。板测记录仅适用于实际测试的同一份镜像。
+离线安装工具链时，把原始 Arm 归档的路径作为 `setup-toolchain.sh` 的第二个参数。
+离线编译启动链时，将 `CORE62L_FIXTURE_CACHE` 指向存有
+[开发测试输入](scripts/prepare-dev-inputs.sh) 的目录。
+联网时脚本从上游获取同样的三个文件。两种方式都按固定 SHA-256 校验。
+不要替换为个人或生产签名材料，不要将开发测试输入用作生产信任根，也不要上传整个输出目录。
 
-## 4. 首次启动设计
+| OUT 下的路径 | 用途 |
+| --- | --- |
+| `boot/bl1.bin`、`boot/bl31.bin` | TF-A 固件 |
+| `boot/bl32.bin` | 从源码构建的 OP-TEE |
+| `boot/tiboot3.bin`、`boot/tispl.bin`、`boot/u-boot.img` | 启动分区文件 |
+| `linux/arch/arm64/boot/Image` | Linux RT 内核 |
+| `linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb` | Core62L 设备树 |
+| `linux/modules.order`、`linux/**/*.ko` | 内核模块清单及实际模块 |
+| `components.sha256` | 相对于 OUT 的组件与模块校验清单 |
 
-以下为待实板核验的配置。使用独占的 SD 卡，首次启动会在校验后扩展
-第二分区。串口配置为 115200 8N1，默认用户为 `debian`，无默认口令。
-建议在串口完成登记。FAT 分区上的[配置文件](rootfs/sysconfig.txt)为明文，
-支持用户名、口令和 SSH 公钥，登录前请核对主机指纹。
+### 改动后需要重新编译哪些部分
 
-完成登记后第一网口使用 DHCP，第二网口预设直连地址
-`192.168.4.100/24`，无默认路由。端口对应和网络恢复需在硬件上验证。
-系统含 Avahi、Python 3、pip、venv、串口、CAN、GPIO 绑定和 Docker。
-Docker 通过套接字按需启动，首个管理员默认不加入 docker 组。
+| 改动 | 快速核对 | 组装新镜像前 |
+| --- | --- | --- |
+| 仅 Linux 设备树 | 执行第 6 节的 DTB 快速检查 | 编译完整内核和模块，再执行第 7 节 |
+| 内核源码或配置 | 同时构建内核和模块 | 检查生效的配置和模块集合 |
+| DDR 或启动固件 | 换新目录完整构建 | 重新核对启动文件、固件输入和内存范围 |
+| Debian 文件或服务 | 重新检查原有配套组件 | 组装新镜像，重新校验并单独板测 |
 
-系统管理器在登记阶段也会请求 30 秒运行期看门狗，驱动接管和实际复位
-时间须实测。U-Boot 从 eMMC 读取模块身份并通过设备树传递给 Linux。
-不要将设备标识、原始记录或串口日志写入公开报告。
+<a id="firmware"></a>
 
-## 5. 自动检查与发布
+## 4. 分步编译 · TF-A 与 OP-TEE
 
-- PR 和主分支更新会检查提交、生成中英文变更记录预览并编译 BSP 组件。
-- 手动运行 CI 时可选整盘校验。此项需要与输入锁完全一致的构建输入附件。
-- 经批准的版本标签触发来源核验及双语变更记录。正式发布前，需对同一
-  镜像完成实板测试、来源核对和离线签名。先运行只读校验，再由授权人
-  明确选择发布。GitHub Actions 会复查草稿与签名，校验失败会阻止发布。
+如果完整构建已通过，可以直接跳到[组件校验](#verify)。单独排查问题时，
+先设置上一节的交叉编译前缀，再新建独立的分步编译目录。直至 Linux
+编译完成，请保持同一终端中的 OUT、JOBS 和 CROSS_COMPILE 不变。
+以下步骤与完整构建共用相同的脚本。
 
-第三方组件的来源及许可分别见 [基线](VENDOR_BASELINE.md) 和
-[许可说明](THIRD-PARTY-NOTICES.md)。
+```bash
+export OUT="$PWD/out/steps-1"
+export JOBS=4
+mkdir -p "$OUT"
+bash scripts/prepare-dev-inputs.sh "$OUT/fixtures"
+bash scripts/build-atf.sh
+bash scripts/build-optee.sh
+ls -l "$OUT/boot"/bl{1,31,32}.bin
+```
+
+TF-A 的 BL1 在 Linux 读取设备树前初始化 DDR。当前包装头和 DDR4
+寄存器表与 1 GiB 配置绑定。更换内存规格时，仅修改 Linux 设备树不足以
+适配硬件。OP-TEE 构建会检查可执行架构、入口地址和镜像大小。
+后续启动文件组装还会比对 BL1、BL31 与 BL32 的实际内容。
+详见[上游基线及修改说明](VENDOR_BASELINE.md)。
+
+<a id="uboot"></a>
+
+## 5. U-Boot、SPL 与启动分区
+
+使用 TI U-Boot 树的 `am62lx_evm_defconfig` 作为入口。
+Core62L 适配集中在 `board/ti/am62lx/` 和相关设备树中。
+保留 TI 的 EVM 文件名并不代表产物可用于 TI 的原厂评估板。
+继续执行分步编译。
+
+```bash
+u="$PWD/board-support/ti-u-boot-2026.01+git"
+bash scripts/build-uboot.sh "$u" "$OUT/uboot" AM62L31
+/usr/bin/python3 -I scripts/check-uboot.py "$OUT/uboot" AM62L31
+bash scripts/build-boot.sh
+ls -l "$OUT/boot"/{tiboot3.bin,tispl.bin,u-boot.img}
+```
+
+检查器会核对 SPL 与主 U-Boot 的设备树。Binman 将已校验组件和两件
+固定摘要的 TI 固件组装为启动文件。缺少输入、固件摘要错误或 FIT
+条目不符都会中止。更改 DDR、TF-A、OP-TEE、U-Boot 或固件后，
+请在新目录重跑启动链各步，避免混用不同硬件配置的文件。
+
+原始 SPL 和 U-Boot 分别保留在 `$OUT/uboot/spl/u-boot-spl.bin` 和
+`$OUT/uboot/u-boot.bin`。FAT 分区使用 `$OUT/boot` 下的三个组装文件。
+若启动中断，可根据串口最后出现的启动阶段核对下表。
+
+| 组装文件 | 主要输入 |
+| --- | --- |
+| `tiboot3.bin` | BL1, TI system firmware, 板级配置和证书 |
+| `tispl.bin` | BL31, BL32, SPL, TI system firmware, 板级配置和证书 |
+| `u-boot.img` | U-Boot, U-Boot 设备树和 FIT 摘要 |
+
+<a id="kernel"></a>
+
+## 6. Linux RT、设备树与模块
+
+内核基于 TI Linux RT 6.18.38。按顺序应用 `defconfig`、
+`ti_arm64_prune.config`、`ti_rt.config`、
+[hardware.config](configs/hardware.config) 和 [runtime.config](configs/runtime.config)。
+脚本在 `olddefconfig` 后核对实际生效的配置。长期修改应进入对应配置片段，
+这样重新生成内核配置时不会丢失。
+
+```bash
+bash scripts/build-linux.sh
+dtb="$OUT/linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb"
+/usr/bin/python3 -I scripts/check-linux.py "$dtb" AM62L31
+cat "$OUT/linux/include/config/kernel.release"
+wc -l "$OUT/linux/modules.order"
+```
+
+如仅修改设备树，源文件为
+`board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-evm.dts`。
+可在子终端中执行下面的快速检查，原终端的完整构建路径不受影响。
+仅生成 DTB 时无法组装整盘镜像。
+
+```bash
+(
+  set -e
+  export OUT="$PWD/out/dtb-only"
+  bash scripts/build-linux.sh dtb
+  /usr/bin/python3 -I scripts/check-linux.py \
+    "$OUT/linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb" AM62L31
+)
+```
+
+<a id="verify"></a>
+
+## 7. 组件校验与排查
+
+请将 OUT 指向一套完整组件。校验脚本会比对模块清单和实际生成的模块，
+检查 U-Boot、内存范围和 Linux 设备树，并在输出目录生成相对路径的
+摘要清单。带 `--quiet` 的摘要校验在成功时没有输出，请确认退出码为 0。
+
+```bash
+bash scripts/check-components.sh "$OUT"
+(cd "$OUT" && sha256sum --check --quiet components.sha256)
+/usr/bin/python3 -IB scripts/check_image.py --components "$OUT"
+```
+
+| 现象 | 核查方法 |
+| --- | --- |
+| 编译器目录或输出目录已存在 | 复用现有工具链，完整构建时换一个新目录。 |
+| 目标架构不匹配 | 检查交叉编译前缀的绝对路径及末尾连字符。 |
+| 开发测试输入缺失或不匹配 | 检查网络或逐个核对缓存文件与脚本中的摘要。 |
+| 必需的内核选项缺失 | 检查配置片段及生成的 `linux/.config` 中对应选项的依赖。 |
+| 设备树或内存不匹配 | 确认 AM62L31 目标、DDR 表、启动链和内核来自同一配置。 |
+| 模块清单不一致 | 使用独立输出目录重新完成内核和模块构建。 |
+| 根文件系统下载或校验失败 | 对照输入锁检查附件名、构建输入标签、大小和摘要。 |
+
+<a id="image"></a>
+
+## 8. Debian 13 开发镜像
+
+[输入锁](rootfs/input.lock) 指定了 Debian 13 arm64 基础归档。
+脚本会核对文件名、大小、压缩前后的摘要及软件包清单。该归档单独提供。
+如果尚未取得匹配的文件，请停在组件校验阶段。不要用其他 Debian 归档
+代替，也不要为了让校验通过而修改输入锁。
+
+将 OUT 指向完整构建的组件目录，用实际路径替换下面的示例路径。
+以普通用户执行，选择尚不存在的镜像输出目录。
+
+```bash
+base=/path/to/debian13-arm64-20261201T000000Z.tar.xz
+img="$PWD/out/image-1"
+/usr/bin/python3 -IB scripts/ci_image.py --components "$OUT" \
+  --rootfs "$base" --output "$img"
+/usr/bin/python3 -IB scripts/check_image.py --components "$OUT" \
+  --image "$img/core62l-development.img"
+xz --test "$img/core62l-development.img.xz"
+sha256sum "$img/core62l-development.img.xz"
+```
+
+请将 `verified.json`、`packages.tsv` 和 `core62l-development.spdx.json`
+与对应镜像一起在本地保存，记录压缩镜像的完整摘要。即使安装的文件
+完全相同，重新组装后的磁盘摘要仍可能不同。不得把上一份镜像的板测结果
+沿用到新镜像。
+
+<a id="partition"></a>
+
+## 9. SD 分区布局与写卡前核对
+
+初始整盘镜像为 2 GiB，采用 MBR 和 512 字节扇区。
+以下命令直接读取镜像文件，无需挂载或写入设备。
+
+```bash
+sfdisk --list "$img/core62l-development.img"
+```
+
+| 区域 | 起始扇区 | 初始大小 | 内容 |
+| --- | ---: | ---: | --- |
+| 保留区 | 0 | 1 MiB | MBR 和对齐空间 |
+| BOOT · FAT32 | 2,048 | 64 MiB | `tiboot3.bin`、`tispl.bin`、`u-boot.img`、`sysconfig.txt` |
+| rootfs · ext4 | 133,120 | 1,983 MiB | `/boot/Image`、`/boot/dtb/ti/k3-am62l3-evm.dtb`、模块及用户空间 |
+
+BOOT 分区挂载到 `/boot/firmware`。首次启动服务可能扩展根分区，
+请使用独占的整张卡。开发镜像尚未完成硬件验收，严禁将它或中间组件
+直接写入设备。获得正式版本后，请按该版本的说明核对适用硬件、
+签名和摘要，再执行获准的写卡步骤。
+
+### 硬件配置速查
+
+可对照 [Linux 板级设备树](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-evm.dts)
+与 [U-Boot 环境](board-support/ti-u-boot-2026.01+git/board/ti/am62lx/am62lx.env)
+查看下列编译配置。连接设备前仍需核实底板版本与实际端口对应关系。
+
+| 项目 | 配置 |
+| --- | --- |
+| 设备型号 | `InHand Core62L on Core62L-EVM` |
+| DDR4 | 单段 1 GiB，起始地址 `0x80000000`，长度 `0x40000000` |
+| 存储 | `mmc0` 为 eMMC，`mmc1` 为 SD。U-Boot 默认从 `1:2` 的 `/boot` 读取内核。 |
+| 控制台 | UART0，`ttyS0`，115200 8N1 |
+| 网络 | `ethernet0`、`ethernet1` 分别对应 CPSW 端口 1 和 2。 |
+| CAN | `can0`、`can1` 分别对应 MCAN0 和 MCAN2。 |
+
+<a id="board"></a>
+
+## 10. 首次启动与板级验证
+
+### 串口登记和网络
+
+首次启动服务会检查板型与 SD 布局，再将第二分区扩至卡尾，请使用独占的
+SD 卡。通过 115200 8N1 串口完成登记，默认用户名为 `debian`，无默认口令。
+[首次登记配置](rootfs/sysconfig.txt) 仅支持 `user_name`、`user_password`
+和 `user_ssh_key`。FAT 分区以明文存储配置，删除文件无法保证彻底清除。
+建议从串口设置口令，远程登录前先在本地核实 SSH 主机指纹。
+
+登记完成后第一网口使用 IPv4 DHCP，第二网口预设直连地址
+`192.168.4.100/24`，无默认路由。系统包含 Avahi。端口对应、硬件身份、
+扩容与网络恢复均需在预定的底板版本上验证。
+
+### 开发工具
+
+系统包含 Python 3、pip、venv、串口、CAN、GPIO 绑定和 Docker 客户端与引擎。
+登记后启用本地 Docker 套接字，客户端请求按需启动 Docker 和 containerd。
+首个管理员默认不加入 docker 组。容器和网桥仍需上板验证。
+
+### 登记阶段的看门狗
+
+系统管理器在等待串口设置口令时也会请求 30 秒运行期看门狗，
+重启第二阶段不请求看门狗超时。使用 systemd 默认看门狗设备，
+需实测驱动归属、启动加载器交接、外部复位时间和休眠期间行为。
+
+### 模块身份
+
+主 U-Boot 从 eMMC 的 boot0、boot1 顺序选取第一份完整有效的记录，
+将序列号和两个网口地址通过设备树传给 Linux，并恢复之前的硬件分区。
+恢复失败会停止启动，无有效记录时仅警告并跳过身份更新。板级代码
+不写入身份，也不将身份保存到环境变量。获准测试后在本地与生产记录
+逐项核对，报告中只记录通过与否，不公开原始身份和地址。
+
+### 获准板测后的核对
+
+在获准的板卡上完成首次登记后，可通过下面的只读命令核对运行系统。
+输出仅在本机查看，避免公开原始地址、身份和日志。服务显示运行中，
+仍需分别验证实际接口、外设和看门狗行为。
+
+```bash
+uname -r
+tr -d '\0' </proc/device-tree/model
+findmnt /
+findmnt /boot/firmware
+systemctl --failed
+systemctl is-active docker.socket
+python3 --version
+```
+
+建议分别核实根分区挂载和扩容、串口接管、DHCP 与直连口，再核对
+看门狗接管、受控重启后的连接恢复，以及容器的实际行为。
+仓库内的静态检查和构建测试不能替代这些实测。
+
+<a id="ci"></a>
+
+## 11. 本地检查、GitHub Actions 与正式发布
+
+提交 PR 前请在主机上运行策略测试，并查看中英文预览。
+测试使用临时 Git 仓库和模拟输入。请先安装 [CI](.github/workflows/ci.yml)
+列出的测试依赖。
+
+```bash
+/usr/bin/python3 -B -m unittest discover -s tests -v
+/usr/bin/python3 -B scripts/changelog.py --preview --ref HEAD --output out/notes
+cat out/notes/CHANGELOG.en.md
+cat out/notes/CHANGELOG.zh.md
+```
+
+| 触发方式 | 运行内容与边界 |
+| --- | --- |
+| [PR 或主分支更新](.github/workflows/ci.yml) | `commit-message` 运行测试并检查标题，`validate-release` 生成双语预览，`build-bsp` 编译组件并上传摘要。 |
+| 手动运行 CI 并选择 `build_image` | 需要输入锁指定的 Debian 构建附件。校验完成后不上传磁盘镜像。 |
+| [批准的附注版本标签](.github/workflows/release.yml) | 核验源提交及操作人，生成中英文变更记录。 |
+| [待发布草稿](.github/workflows/publish-validated.yml) | 默认只读核验。显式选择发布后，重新核对同一份草稿及全部证据，通过后才公开。 |
+
+发布流程会检查标签和提交、附件集合、离线签名、镜像 SHA-256、
+发行清单、板测记录和变更说明。输入要求及核验顺序见
+[发布流程](RELEASING.md)。签名密钥应始终离线保管。
+CI 通过本身不能作为发布授权。
+
+另见[参与开发](CONTRIBUTING.md)、[安全问题反馈](SECURITY.md)、
+[TI 上游基线](VENDOR_BASELINE.md)和[第三方许可](THIRD-PARTY-NOTICES.md)。
