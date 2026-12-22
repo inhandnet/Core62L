@@ -24,26 +24,27 @@ class Workflows(unittest.TestCase):
                 if rights != {'contents': 'read'}:
                     self.assertEqual(rights, {'contents': 'write'})
                     writes.append((name, job))
-        self.assertEqual(sorted(writes), [('publish-validated', 'publish'), ('release', 'draft')])
+        self.assertEqual(sorted(writes), [('record-board-test', 'record'), ('release', 'publish')])
 
     def test_release_stages(self):
         cfg = self.files['release']
         jobs = cfg['jobs']
         self.assertEqual(cfg['on']['push'], {'tags': ['V*']})
         self.assertIn('triggering_actor == github.actor', jobs['validate']['if'])
-        self.assertEqual((jobs['build']['needs'], jobs['draft']['needs']), ('validate', 'build'))
-        # A manual candidate build never reaches the draft job.
-        self.assertEqual(jobs['draft']['if'], "github.event_name == 'push'")
-        text = (WORKFLOWS / 'release.yml').read_text() + (ROOT / 'scripts/publish-release.sh').read_text()
-        self.assertNotIn('--draft=false', text)
+        self.assertEqual((jobs['build']['needs'], jobs['publish']['needs']), ('validate', 'build'))
+        # A manual candidate build never reaches the publish job.
+        self.assertEqual(jobs['publish']['if'], "github.event_name == 'push'")
+        # Files are compared with GitHub before the release becomes public.
+        script = (ROOT / 'scripts/publish-release.sh').read_text()
+        self.assertLess(script.index('release.py remote'), script.index('--draft=false'))
 
-    def test_publish_needs_a_board_test(self):
-        cfg = self.files['publish-validated']
+    def test_board_test_record(self):
+        cfg = self.files['record-board-test']
         self.assertEqual(set(cfg['on']), {'workflow_dispatch'})
         inputs = cfg['on']['workflow_dispatch']['inputs']
         for name in ('version', 'image_sha256', 'tested'):
             self.assertIs(inputs[name]['required'], True)
-        job = cfg['jobs']['publish']
+        job = cfg['jobs']['record']
         for condition in ("github.ref == 'refs/heads/master'", "github.actor_id == '49704703'",
                           "github.triggering_actor == github.actor"):
             self.assertIn(condition, job['if'])

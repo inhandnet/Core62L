@@ -56,7 +56,7 @@ jobs:
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
-  draft:
+  publish:
     if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-24.04
@@ -75,7 +75,7 @@ jobs:
         with:
           name: release-${{ env.VERSION }}
           path: dist/
-      - name: Upload and compare the draft files
+      - name: Upload, compare and publish the files
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

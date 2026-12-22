@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Publish validated release
+name: Record board test
 "on":
   workflow_dispatch:
     inputs:
       version:
-        description: Draft version to publish after the board test
+        description: Public version that was tested
         required: true
         type: string
       image_sha256:
@@ -25,7 +25,7 @@ concurrency:
   group: release-${{ inputs.version }}
   cancel-in-progress: false
 jobs:
-  publish:
+  record:
     if: github.repository == 'inhandnet/Core62L' && github.actor_id == '49704703' && github.triggering_actor == github.actor && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -38,7 +38,7 @@ jobs:
           sparse-checkout: |
             .github
             scripts
-      - name: Add the board test result, then publish
+      - name: Add the board test result
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -49,4 +49,4 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y python3-yaml
-          bash scripts/publish-validated.sh "$VERSION"
+          bash scripts/record-board-test.sh "$VERSION"
