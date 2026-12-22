@@ -3,6 +3,8 @@
 set -euo pipefail
 umask 077
 : "${PACKAGE:?}" "${ROOT_IMAGE:?}" "${KEYS:?}" "${VER:?}"
+# Enforce the same profile checks when this helper is invoked on its own.
+python3 -IB "$(dirname "$0")/sdk-security.py" check --keys "$KEYS"
 rauc=${RAUC:-rauc}
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

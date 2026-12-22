@@ -469,19 +469,21 @@ CI 通过本身不能作为发布授权。
 软件源会变化。独立检查新归档的账号、权限、固件、依赖和再分发许可，再明确更新本地摘要锁和 BASE。
 不要为解决摘要不匹配而跳过校验。
 
-从仓库根目录执行。示例创建独立的短期测试密钥，已有凭据时跳过 `init-test`。
-`KEYS` 必须在仓库和构建输出之外。新路径的父目录应已存在，路径中不要有空格。
+从仓库根目录执行。`Vx.y.z-devN` 开发构建在未设置 `KEYS` 时使用 TI 公开的
+`custMpk` 开发密钥和证书，覆盖启动链、系统 FIT、SD 安装器 FIT 及 RAUC。
+首次构建按第 3 节的摘要锁准备上游测试输入，离线使用 `CORE62L_FIXTURE_CACHE`。
+开发档位于 `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`，OP-TEE 可信应用使用独立密钥。
+**公开开发私钥无法证明固件来自可信发布方。仅限隔离开发环境，禁止用于生产、发布或烧熔丝。**
+新路径的父目录应已存在，路径中不要有空格。
 
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
 export BASE="$HOME/core62l-inputs/base.tar.zst"
-export KEYS="$HOME/core62l-keys/dev-01"
+unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev1 JOBS=4
+export VER=V1.1.0-dev2 JOBS=4
 unset BUILD_DIR FACTORY_RECORD POLICY
-python3 -IB scripts/sdk-security.py init-test --keys "$KEYS"
-python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
 ```
@@ -489,7 +491,7 @@ bash scripts/build-ab.sh
 | 文件名中的标识 | 用途与检查点 |
 | --- | --- |
 | `BURN-*.img` | eMMC 用户区初始镜像，包含启动器、双份环境、A 槽 FIT 与带哈希树的 EROFS。初始 GPT 只有 loader，首次启动时由 U-Boot 展开。 |
-| `SDFLASH-*.img.xz` | SD 安装盘。仅在 ROM 从 SD 启动且识别到已签名安装器时执行。安装用 initramfs 校验底板、目标介质、容量及压缩载荷，校验回读结果后最后写盘头。 |
+| `SDFLASH-*.img.xz` | SD 安装盘。本版 U-Boot 仅在 ROM 从 SD 启动时运行安装器。旧版 U-Boot 可能从 eMMC 启动时也会自动运行可信的 SD 安装器。安装用 initramfs 校验底板、目标介质、容量及压缩载荷，校验回读结果后最后写盘头。 |
 | `Core62L-*.raucb` | RAUC verity 升级包，供同产品 A/B 系统使用。写非活动系统槽，独立判断是否需要更新共享启动器。 |
 
 `SHA256SUMS` 用于核对文件传输。完整流程还检查初始 GPT、双份环境 CRC、启动证书、
@@ -505,6 +507,13 @@ SPL 与内核及安装器 FIT 签名、dm-verity、RAUC 签名及实际解包内
 `none` 关闭版本限制。试启失败回退仍然可用。关闭 SSH 口令前先确认串口及公钥登录可用。
 策略和 RAUC 信任库随系统 initramfs 一起签名。
 
+客户构建显式设置 `KEYS` 为仓外凭据目录，按下表准备独立密钥，再执行
+`python3 -IB scripts/sdk-security.py check --keys "$KEYS"`。指定目录缺失或校验失败会停止构建。
+不要把 TI 测试公钥混入客户信任库。换钥回归可用 `init-test` 创建独立的 30 天测试证书。
+需要单独准备 TI 开发档时执行 `python3 -IB scripts/sdk-security.py init-dev --keys "$KEYS"`，
+可加 `--ta-public FILE` 沿用现有 BL32 的 TA 公钥。此档的 FIT 文件名为 `fit/custMpk.key` 和
+`fit/custMpk.crt`，目录含 `TI-DEVELOPMENT` 与 `TEST-ONLY` 标记。
+
 | KEYS 下的相对路径 | 用途和替换要求 |
 | --- | --- |
 | `boot/custMpk.key`、`boot/custMpk.crt` | TI 启动链和 SPL。RSA-4096，指数 65537，配对的 PEM 私钥与 X.509 证书。 |
@@ -515,7 +524,7 @@ SPL 与内核及安装器 FIT 签名、dm-verity、RAUC 签名及实际解包内
 
 不同用途使用独立密钥。使用权限为 0700 的凭据目录，签名私钥设为 0600 或 0400。
 本地签名工具需能非交互读取私钥。不要上传凭据目录、工厂数据或整个输出树。
-测试目录含 `TEST-ONLY`，测试证书有效期 30 天。设备 SSH 主机密钥在首次登记时逐台生成，
+设备 SSH 主机密钥在首次登记时逐台生成，
 管理员公钥由管理员管理。TI 提供的固件与芯片已固化的信任根不随 KEYS 更换。
 
 仅调整策略、根文件系统或重新签包且编译输入未变时，可复用同一 OUT，换用新目录。

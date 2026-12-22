@@ -6,6 +6,37 @@ from pathlib import Path
 
 R=Path(__file__).resolve().parents[1]
 S=R/"filesystem/overlay/usr/lib/som-ota"
+class SigningProfiles(unittest.TestCase):
+    def test_default_requires_development_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            d=Path(folder)
+            env={"PATH":"/usr/bin:/bin","BASE":str(R/"README.md"),"OUT":str(d/"obj"),
+                 "XDG_CACHE_HOME":str(d/"cache"),"VER":"V1.1.0"}
+            for change in ({},{"VER":"V1.1.0-dev2","FACTORY_RECORD":str(d/"missing")}):
+                result=sp.run(["bash",R/"scripts/build-ab.sh"],env={**env,**change},
+                              capture_output=True,text=True)
+                self.assertEqual(result.returncode,2)
+                self.assertIn("Set external KEYS",result.stderr)
+                self.assertFalse((d/"cache").exists())
+
+    def test_ti_marker_cannot_enable_provisioning(self):
+        sdk=runpy.run_path(str(R/"scripts/sdk-security.py"))
+        with tempfile.TemporaryDirectory() as folder:
+            d=Path(folder)
+            profile=d/"TI-DEVELOPMENT"
+            self.assertEqual(sdk["fit_name"](d),"core62l")
+            profile.touch()
+            self.assertEqual(sdk["fit_name"](d),"custMpk")
+            with self.assertRaisesRegex(ValueError,"requires TEST-ONLY"):
+                sdk["verify"](d)
+            (d/"TEST-ONLY").touch()
+            conf=d/"factory.toml"
+            conf.write_text((R/"configs/security.toml").read_text().replace("enabled = false","enabled = true"))
+            with self.assertRaisesRegex(ValueError,"cannot provision"):
+                sdk["policy"](d,conf,d/"dest")
+            self.assertFalse((d/"dest").exists())
+
+
 class Local(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()

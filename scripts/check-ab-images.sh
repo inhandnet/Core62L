@@ -5,6 +5,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 : "${OUT:?}" "${KEYS:?}" "${PACKAGE:?}" "${VER:?}"
+fit_label=$(python3 -IB scripts/sdk-security.py fit-name --keys "$KEYS")
 p=$PACKAGE
 root=${ROOT_IMAGE:-$OUT/root}
 tools="$OUT/uboot/tools"
@@ -68,7 +69,7 @@ for f in tiboot3.bin tispl.bin; do
     openssl x509 -in "$KEYS/boot/custMpk.crt" -pubkey -noout | cmp - "$w/public"
 done
 mcopy -i "$w/sd.img@@1048576" ::flasher.itb "$w/flasher.itb"
-for pair in 'control core62l fit' 'spl-control custMpk boot'; do
+for pair in "control $fit_label fit" 'spl-control custMpk boot'; do
     read -r file label domain <<< "$pair"
     node="/signature/key-$label"
     [[ $(fdtget "$p/$file.dtb" "$node" required) = conf ]]
@@ -78,6 +79,8 @@ for pair in 'control core62l fit' 'spl-control custMpk boot'; do
 done
 "$tools/fit_check_sign" -f "$p/loader/u-boot.img" -k "$p/spl-control.dtb" > "$w/verify" 2>&1
 for img in "$p/fitImage" "$w/flasher.itb"; do
+    conf=$(fdtget "$img" /configurations default)
+    [[ $(fdtget "$img" "/configurations/$conf/signature" key-name-hint) = "$fit_label" ]]
     "$tools/fit_check_sign" -f "$img" -k "$p/control.dtb" >> "$w/verify" 2>&1
     "$tools/dumpimage" -T flat_dt -p 1 -o "$w/${img##*/}.lz4" "$img" >/dev/null
 done
@@ -97,7 +100,7 @@ if [[ -n ${FACTORY_RECORD:-} ]]; then
 fi
 grep -Fxq "FACTORY_SHA256=$record" "$w/ota.conf"
 read_member fitImage security/etc/som/fit.sha256 > "$w/fit.sha256"
-openssl x509 -in "$KEYS/fit/core62l.crt" -pubkey -noout | sha256sum | cut -d' ' -f1 | cmp - "$w/fit.sha256"
+openssl x509 -in "$KEYS/fit/$fit_label.crt" -pubkey -noout | sha256sum | cut -d' ' -f1 | cmp - "$w/fit.sha256"
 read_member fitImage etc/verity.conf > "$w/verity"
 cmp "$w/verity" "$root/rootfs.verity"
 blocks=$(sed -n 's/^VERITY_DATA_BLOCKS=//p' "$w/verity")
@@ -128,6 +131,10 @@ if [[ -n ${LOADER_VERSION:-} ]]; then
     fi
     echo 'PASS matching FIT trust and factory-record policy across disk and OTA'
 fi
-if "$rauc" info --keyring="$KEYS/boot/custMpk.crt" "$ota" > "$w/wrong" 2>&1; then exit 1; fi
+# The pinned TI profile uses the same certificate for boot, FIT and OTA.
+# Always test rejection with an unrelated, valid trust anchor.
+openssl req -new -newkey rsa:2048 -nodes -x509 -days 1 -subj /CN=Unrelated-Test-CA \
+    -keyout /dev/null -out "$w/unrelated.crt" 2>"$w/openssl.log"
+if "$rauc" info --keyring="$w/unrelated.crt" "$ota" > "$w/wrong" 2>&1; then exit 1; fi
 grep -qiE 'certificate|signature|verify' "$w/wrong"
 echo 'PASS policies, dm-verity, signed RAUC payload and negative trust test'

@@ -4,12 +4,23 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-: "${OUT:?new component directory}" "${KEYS:?external key directory}" "${BASE:?ARM64 base archive}" "${VER:?version}"
+: "${OUT:?new component directory}" "${BASE:?ARM64 base archive}" "${VER:?version}"
 mode=${1:-full}
 [[ $mode == full || $mode == images ]] || { echo "usage: $0 [full|images]" >&2; exit 2; }
 OUT=$(realpath -m "$OUT")
 BASE=$(realpath -e "$BASE")
-KEYS=$(realpath -e "$KEYS")
+# Only numbered local development builds may default to public TI fixtures.
+# An explicitly supplied (including empty) directory never falls back.
+if [[ ! -v KEYS ]]; then
+    [[ $VER =~ ^V[0-9]+\.[0-9]+\.[0-9]+-dev[0-9]+$ && -z ${FACTORY_RECORD:-} ]] ||
+        { echo "Set external KEYS for non-development builds" >&2; exit 2; }
+    KEYS="${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev"
+    if [[ ! -e $KEYS && ! -L $KEYS ]]; then
+        python3 -IB scripts/sdk-security.py init-dev --keys "$KEYS"
+    fi
+    [[ -f "$KEYS/TI-DEVELOPMENT" ]] || { echo "Invalid default development directory" >&2; exit 1; }
+fi
+KEYS=$(realpath -e "${KEYS:?external key directory}")
 export OUT BASE KEYS POLICY
 POLICY=$(realpath -e "${POLICY:-configs/security.toml}")
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(date +%s)}
@@ -29,6 +40,10 @@ echo "$(cat filesystem/debian/base.sha256)  $BASE" | sha256sum --check -
 export CORE62L_PROVISION
 CORE62L_PROVISION=$(python3 -IB -c 'import sys,tomllib; print(int(tomllib.load(open(sys.argv[1],"rb"))["provision"]["enabled"]))' "$POLICY")
 [[ -z ${FACTORY_RECORD:-} || $CORE62L_PROVISION == 1 ]] || { echo 'Provisioning disabled' >&2; exit 1; }
+if [[ $CORE62L_PROVISION == 1 && -e $KEYS/TEST-ONLY ]]; then
+    echo "Test credentials cannot enable provisioning" >&2
+    exit 1
+fi
 if [[ $mode == full ]]; then
     : "${CROSS_COMPILE:?Arm GNU toolchain prefix}"
     mkdir -m700 "$OUT"
