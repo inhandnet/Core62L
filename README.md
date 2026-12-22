@@ -13,7 +13,7 @@ separate product documentation repository.
 
 > **For SDFLASH, eMMC BURN and RAUC OTA, start with [section 12](#ab).**
 > This path uses external credentials and a separate A/B layout. Board testing is pending.
-> The SD installer erases eMMC when it runs.
+> **Booting with an accepted SDFLASH card automatically erases the eMMC user area.**
 
 <a id="contents"></a>
 
@@ -530,7 +530,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev4 JOBS=4
+export VER=V1.1.0-dev5 JOBS=4
 unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
@@ -539,7 +539,7 @@ bash scripts/build-ab.sh
 | File pattern | Purpose and checks |
 | --- | --- |
 | `*BURN-*.img` | Initial eMMC user-area image with loader, redundant environment, A-slot FIT and EROFS with its hash tree. The initial GPT names only the loader. U-Boot expands it at first boot. |
-| `*SDFLASH-*.img.xz` | SD installer. This U-Boot starts it on ROM SD boot only. Older loaders may automatically launch trusted installers even on eMMC boot. Its dedicated initramfs checks the core-only device tree, boot flag, media, capacity and compressed payload, verifies readback and writes the disk head last. |
+| `*SDFLASH-*.img.xz` | SD installer. Starting with 1.1.2, the A/B loader checks for an installer on both eMMC and SD boot. Its dedicated initramfs checks the core-only device tree, boot flag, media, capacity and compressed payload, verifies readback and writes the disk head last. |
 | `Core62L-*.raucb` | RAUC verity bundle for a matching A/B installation. Updates the inactive system slot and evaluates the shared loader separately. |
 
 `SHA256SUMS` detects transfer errors. The full workflow also checks the initial GPT,
@@ -553,20 +553,41 @@ keys and the example development version out of production and release workflows
 
 **The installer automatically erases and rewrites the eMMC user area.** Back up
 any data you need and confirm that the device can be erased before proceeding.
-These steps apply only to the Core62L-EVM V1.0 with a 2×20 J10 header and default
-eMMC boot. Check the carrier schematic first if the revision, header or pin 1
-marking differs.
+The running U-Boot decides whether to launch the installer. All A/B profiles
+require a signed installer FIT. Keep old cards secure. SDFLASH can reinstall
+the same or an older version because RAUC version checks apply only to OTA.
+
+#### With A/B loader 1.1.2 or later installed
+
+1. Development and production builds both check for an installer by default.
+   Keep the eMMC boot setting. With power off, insert the card and power on.
+   Look for `startup: boot medium eMMC (mmc0)` and, on card detection,
+   `startup: checking SD for flasher.itb`. Finding the file prints
+   `SDFLASH card; starting the flasher`. Signature and payload checks follow.
+2. An empty slot or a data card allows normal eMMC boot. If U-Boot rejects
+   the installer, it prints `SDFLASH card not used` and tries eMMC. If eMMC boot
+   fails, it checks for an installer again before trying signed SD rescue.
+   On direct ROM SD boot a rejected installer stops the boot to keep that card
+   out of system disk handling.
+3. Maintain power during writes and verification. Wait for `done:` and
+   `written to the eMMC`, check the version, then remove the card to restart.
+   If you changed jumpers, disconnect power first as described below.
+
+#### First migration from 1.1.0 or 1.1.1
+
+These loaders skip the installer on eMMC boot. Replacing files on the card
+alone cannot change the onboard loader. These steps apply only to the
+Core62L-EVM V1.0 with a 2×20 J10 header and default eMMC boot. Check the
+carrier schematic first if the revision, header or pin 1 marking differs.
 
 1. Disconnect power. Count from the pins 1 and 2 end of J10. Place a jumper across
    the 15th pair, **29–30**, to set BOOTMODE[9] high. Leave other jumpers in place.
-   Insert the SDFLASH card and power up.
-2. Look for `Trying to boot from MMC2`, `startup: boot medium SD card (mmc1)`
-   and `SDFLASH card; starting the flasher` in that order. If you see `MMC1`
-   and `eMMC (mmc0)`, the board loaded its onboard bootloader. Check the version
-   and boot selection. Keep power connected throughout writing and verification.
+   Insert the new SDFLASH card and power up.
+2. Look for the new loader version, `Trying to boot from MMC2`,
+   `startup: boot medium SD card (mmc1)` and `SDFLASH card; starting the flasher`.
+   If the previous version and `MMC1` appear, check the boot selection.
 3. Wait for `done:` and `written to the eMMC`. Disconnect power before removing
-   the card and restoring the original jumper settings. Removing the card while
-   powered triggers a restart. Power up again and check for
+   the card and restoring the original jumpers. Power up again and check for
    `startup: boot medium eMMC (mmc0)` and the new version.
 
 SDFLASH selects `conf-core` and reports `InHand Core62L (core only)`. After installation
