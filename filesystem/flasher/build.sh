@@ -19,7 +19,7 @@ die() { echo "flasher/build.sh: ERROR: $*" >&2; exit 1; }
 TAR="$(realpath "$1")"; CONF="$(realpath "$2")"; OUT="$(realpath -m "$3")"
 [[ -x "$GEN_INIT_CPIO" ]] || die "缺少 $GEN_INIT_CPIO (先编译内核)"
 for t in zstd lz4 readelf; do command -v "$t" >/dev/null || die "缺少 $t"; done
-for k in VERSION IMAGE IMAGE_XZ_SHA256 IMAGE_SIZE HEAD_MIB HEAD_SHA256 BODY_SHA256 DATA_STARTS_MIB; do
+for k in VERSION IMAGE IMAGE_XZ_SHA256 IMAGE_SIZE HEAD_MIB HEAD_SHA256 BODY_SHA256 DATA_STARTS_MIB LEGACY_MARKER_SHA256; do
 	grep -q "^$k=" "$CONF" || die "$CONF 缺少 $k"
 done
 EPOCH="${SOURCE_DATE_EPOCH:-$(stat -c %Y "$TAR")}"
@@ -46,6 +46,7 @@ readelf -l "$BUSYBOX" | grep -q 'INTERP' && die "busybox 不是静态链接 (需
 	echo "nod /dev/console 0600 0 0 c 5 1"
 	echo "nod /dev/null 0666 0 0 c 1 3"
 	echo "file /init $HERE/init 0755 0 0"
+	echo "file /etc/check-boot $HERE/check-boot 0644 0 0"
 	echo "file /etc/sdflash.conf $CONF 0644 0 0"
 	echo "file /usr/bin/busybox $BUSYBOX 0755 0 0"
 	echo "file /usr/bin/mmc $WORK/usr/bin/mmc 0755 0 0"

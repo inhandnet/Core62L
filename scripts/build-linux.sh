@@ -17,7 +17,7 @@ while IFS= read -r setting; do
 done < <(grep -hE '^(CONFIG_[A-Z0-9_]+=|# CONFIG_[A-Z0-9_]+ is not set$)' configs/{hardware,runtime}.config)
 grep -Fx CONFIG_PREEMPT_RT=y "$out/.config"
 grep -Fx CONFIG_GPIO_WATCHDOG=y "$out/.config"
-"${build[@]}" ti/k3-am62l3-evm.dtb
+"${build[@]}" ti/k3-am62l3-evm.dtb ti/k3-am62l3-core62l.dtb
 if [[ ${1:-full} == dtb ]]; then exit 0; fi
 "${build[@]}" Image modules
 test -s "$out/arch/arm64/boot/Image"

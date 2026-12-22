@@ -1,0 +1,21 @@
+#!/bin/busybox sh
+# Read one kernel command line. Accept exactly one explicit installer flag.
+# $1 is empty or the digest of one approved legacy token in the signed cpio.
+set -efu
+read -r cmdline || exit 1
+found=0
+for arg in $cmdline; do
+	case "$arg" in
+	som.flasher=1) ;;
+	*.flasher=1)
+		[ -n "$1" ] || exit 1
+		sum=$(printf '%s' "$arg" | sha256sum) || exit 1
+		[ "${sum%% *}" = "$1" ] || exit 1
+		;;
+	*.flasher|*.flasher=*|--|rauc.slot=*|som.bootdev=*) exit 1 ;;
+	*) continue ;;
+	esac
+	[ "$found" = 0 ] || exit 1
+	found=1
+done
+[ "$found" = 1 ]

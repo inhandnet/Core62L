@@ -530,8 +530,8 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev2 JOBS=4
-unset BUILD_DIR FACTORY_RECORD POLICY
+export VER=V1.1.0-dev3 JOBS=4
+unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
 ```
@@ -539,7 +539,7 @@ bash scripts/build-ab.sh
 | File pattern | Purpose and checks |
 | --- | --- |
 | `*BURN-*.img` | Initial eMMC user-area image with loader, redundant environment, A-slot FIT and EROFS with its hash tree. The initial GPT names only the loader. U-Boot expands it at first boot. |
-| `*SDFLASH-*.img.xz` | SD installer. This U-Boot starts it on ROM SD boot only. Older loaders may automatically launch trusted installers even on eMMC boot. Its dedicated initramfs checks the carrier, media, capacity and compressed payload, verifies readback and writes the disk head last. |
+| `*SDFLASH-*.img.xz` | SD installer. This U-Boot starts it on ROM SD boot only. Older loaders may automatically launch trusted installers even on eMMC boot. Its dedicated initramfs checks the core-only device tree, boot flag, media, capacity and compressed payload, verifies readback and writes the disk head last. |
 | `Core62L-*.raucb` | RAUC verity bundle for a matching A/B installation. Updates the inactive system slot and evaluates the shared loader separately. |
 
 `SHA256SUMS` detects transfer errors. The full workflow also checks the initial GPT,
@@ -548,6 +548,27 @@ dm-verity and the signed RAUC contents. The installer must contain an exact copy
 BURN. The loader, FIT and rootfs in the bundle must match the bytes in BURN.
 `PENDING-VALIDATION.txt` indicates that board testing is outstanding. Keep these test
 keys and the example development version out of production and release workflows.
+
+### Check both boot paths on the EVM
+
+SDFLASH selects `conf-core` and reports `InHand Core62L (core only)`. After installation
+and card removal, `conf-evm` loads the full carrier tree and reports `InHand Core62L on Core62L-EVM`.
+Both use the [core board definition](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtsi).
+The RT profile disables CPU idle, so the associated PSCI parent domains are unavailable.
+Neither path should report `failed to get parent domain` or `rolling back child map`.
+
+By default the installer requires one exact `som.flasher=1` argument. If an older
+loader reports `installer boot required`, inspect the serial `Kernel command line`.
+Only for an approved migration that may erase eMMC, set `SDFLASH_LEGACY_PREFIX` for
+that build to the part before `.flasher=1` in the older flag. The signed initramfs
+carries the SHA-256 digest of that complete extra flag. Missing, duplicate, conflicting
+or unknown flags stop installation. **An older loader may erase eMMC as soon as the
+board boots with the card inserted, without a prompt.** Unset the variable after migration.
+
+For an RTC low-voltage report in the full OS, check `cat /sys/class/rtc/rtc0/hctosys`,
+`date -u` and `chronyc tracking`. Audit records exclude an invalid RTC or one older
+than the build. Check clock retention after network synchronization and a power cycle.
+Inspect the RTC backup supply if the low-voltage report persists.
 
 ### Configure security and replace credentials
 

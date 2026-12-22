@@ -6,6 +6,29 @@ from pathlib import Path
 
 R=Path(__file__).resolve().parents[1]
 S=R/"filesystem/overlay/usr/lib/som-ota"
+class Installer(unittest.TestCase):
+    def test_boot_intent(self):
+        digest = runpy.run_path(str(R/"scripts/core62l-image.py"))["legacy_marker_digest"]
+        self.assertEqual(digest(None), "")
+        legacy = digest("prior")
+        for invalid in ("", "som", "prior.flasher=1", "a b", "*", "a\n", "a"*33):
+            with self.assertRaises(ValueError):
+                digest(invalid)
+        standard = "som.flasher=1"
+        alternate = "prior.flasher=1"
+        for approved in ("", legacy):
+            for arg in (standard, alternate, "", "somXflasher=1", "som.flasher=10",
+                        "extra.som.flasher=1", "other.flasher=1", "som.flasher=1x",
+                        "som.flasher=0 "+standard, standard+" "+standard,
+                        alternate+" "+standard, standard+" other.flasher=0",
+                        "-- "+standard, "rauc.slot=A "+standard, "som.bootdev=mmc0 "+alternate):
+                with self.subTest(arg=arg, approved=bool(approved)):
+                    res = sp.run(["sh", R/"filesystem/flasher/check-boot", approved],
+                                 input=f"console=ttyS0,115200n8 {arg}\n", text=True)
+                    accept = arg == standard or (arg == alternate and approved == legacy)
+                    self.assertEqual(res.returncode, 0 if accept else 1)
+
+
 class SigningProfiles(unittest.TestCase):
     def test_default_requires_development_version(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -54,6 +77,7 @@ class Local(unittest.TestCase):
         for name in ("backend","audit-boot","audit-log","lib.sh","mark-good","pre-install"):
             t=(S/name).read_text()
             for a,b in (("/usr/lib/som-ota/",str(d)+"/"),("/proc/cmdline",str(d/"cmdline")),
+                        ("/sys/class/rtc/rtc0",str(d/"rtc0")),
                         ("/proc/mounts",str(d/"mounts")),("/run/som",str(d/"run/som")),
                         ("=/audit/","="+str(d/"audit")+"/"),("chmod 0700 /audit",":"),
                         ("sync /audit",":"),("/var/lib/core62l-enroll/ready",str(d/"ready")),
@@ -92,6 +116,22 @@ class Local(unittest.TestCase):
         self.assertIn("ota-confirm",(self.d/"audit/som.log").read_text())
         self.assertFalse((self.d/"audit/.ota-pending").exists())
         self.invoke("backend","set-primary","C",rc=2)
+    def test_audit_time_source(self):
+        rtc = self.d/"rtc0"
+        rtc.mkdir()
+        release = self.d/"run/som/lower/etc/som-release"
+        release.write_text(release.read_text()+"SOM_BUILD_TIME=2026-01-01T00:00:00Z\n")
+        for initialized, value, clock in (
+                ("0", "1767225600", "unset"), ("1", "", "unset"),
+                ("1", "invalid", "unset"), ("1", "1767225599", "unset"),
+                ("1", "1767225600", "rtc")):
+            (rtc/"hctosys").write_text(initialized)
+            (rtc/"since_epoch").write_text(value)
+            self.invoke("audit-boot")
+            self.assertIn("clock="+clock, (self.d/"audit/som.log").read_text().splitlines()[-1])
+        (self.d/"busybox").write_text("#!/bin/sh\necho 'status: 0'\n")
+        self.invoke("audit-log", "synced")
+        self.assertIn("clock=ntp", (self.d/"audit/som.log").read_text().splitlines()[-1])
     def test_rollback_audit(self):
         self.invoke("backend","set-primary","B")
         self.invoke("backend","set-state","B","bad")

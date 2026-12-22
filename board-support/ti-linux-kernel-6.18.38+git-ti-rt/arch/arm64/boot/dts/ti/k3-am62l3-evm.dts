@@ -7,12 +7,9 @@
 
 /dts-v1/;
 
-#include <dt-bindings/gpio/gpio.h>
-#include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/pwm/pwm.h>
-#include "k3-am62l3.dtsi"
-#include "k3-pinctrl.h"
+#include "k3-am62l3-core62l.dtsi"
 
 / {
 	compatible = "inhand,core62l-evm", "inhand,core62l", "ti,am62l3";
@@ -36,47 +33,6 @@
 
 	chosen {
 		stdout-path = &uart0;
-	};
-
-	/* AM62L31 layout. Verify the fitted memory before using any other SKU. */
-	memory@80000000 {
-		reg = <0x00000000 0x80000000 0x00000000 0x40000000>;
-		device_type = "memory";
-		bootph-all;
-	};
-
-	vcc_3v3_main: regulator-vcc-3v3-main {
-		compatible = "regulator-fixed";
-		regulator-name = "VCC_3V3_MAIN";
-		regulator-min-microvolt = <3300000>;
-		regulator-max-microvolt = <3300000>;
-		regulator-always-on;
-		regulator-boot-on;
-	};
-
-	watchdog-sgm820b {
-		compatible = "linux,wdt-gpio";
-		pinctrl-names = "default";
-		pinctrl-0 = <&core62l_wdt_pins_default>;
-		gpios = <&gpio0 1 GPIO_ACTIVE_HIGH>;
-		hw_algo = "toggle";
-		hw_margin_ms = <30000>;
-	};
-
-	thermal-zones {
-		wkup0-thermal {
-			polling-delay-passive = <250>;
-			polling-delay = <500>;
-			thermal-sensors = <&vtm0 0>;
-
-			trips {
-				crit0 {
-					temperature = <125000>;
-					hysteresis = <2000>;
-					type = "critical";
-				};
-			};
-		};
 	};
 
 	vcc_3v3_sys: regulator-vcc-3v3-sys {
@@ -221,79 +177,7 @@
 	};
 };
 
-/* AM62L31 has one A53. Keep the CPU map in sync with the CPU nodes. */
-#ifndef CONFIG_CORE62L_AM62L32
-&cluster0 {
-	/delete-node/ core1;
-};
-
-/delete-node/ &cpu1;
-#endif
-
 &pmx0 {
-	mmc0_pins_default: mmc0-default-pins {
-		pinctrl-single,pins = <
-			AM62LX_IOPAD(0x0214, PIN_INPUT, 0) /* (D2) MMC0_CMD */
-			AM62LX_IOPAD(0x020c, PIN_OUTPUT, 0) /* (B2) MMC0_CLK */
-			AM62LX_IOPAD(0x0208, PIN_INPUT, 0) /* (D3) MMC0_DAT0 */
-			AM62LX_IOPAD(0x0204, PIN_INPUT_PULLUP, 0) /* (D4) MMC0_DAT1 */
-			AM62LX_IOPAD(0x0200, PIN_INPUT_PULLUP, 0) /* (C1) MMC0_DAT2 */
-			AM62LX_IOPAD(0x01fc, PIN_INPUT_PULLUP, 0) /* (C2) MMC0_DAT3 */
-			AM62LX_IOPAD(0x01f8, PIN_INPUT_PULLUP, 0) /* (C4) MMC0_DAT4 */
-			AM62LX_IOPAD(0x01f4, PIN_INPUT_PULLUP, 0) /* (B3) MMC0_DAT5 */
-			AM62LX_IOPAD(0x01f0, PIN_INPUT_PULLUP, 0) /* (A3) MMC0_DAT6 */
-			AM62LX_IOPAD(0x01ec, PIN_INPUT_PULLUP, 0) /* (B4) MMC0_DAT7 */
-		>;
-		bootph-all;
-	};
-
-	mmc1_pins_default: mmc1-default-pins {
-		pinctrl-single,pins = <
-			AM62LX_IOPAD(0x0230, PIN_INPUT, 0) /* (Y3) MMC1_CMD */
-			AM62LX_IOPAD(0x0228, PIN_OUTPUT, 0) /* (Y2) MMC1_CLK */
-			AM62LX_IOPAD(0x0224, PIN_INPUT, 0) /* (AA1) MMC1_DAT0 */
-			AM62LX_IOPAD(0x0220, PIN_INPUT, 0) /* (Y4) MMC1_DAT1 */
-			AM62LX_IOPAD(0x021c, PIN_INPUT, 0) /* (AA2) MMC1_DAT2 */
-			AM62LX_IOPAD(0x0218, PIN_INPUT, 0) /* (AB2) MMC1_DAT3 */
-			AM62LX_IOPAD(0x0234, PIN_INPUT, 0) /* (B6) MMC1_SDCD */
-		>;
-		bootph-all;
-	};
-
-	uart0_pins_default: uart0-default-pins {
-		pinctrl-single,pins = <
-			AM62LX_IOPAD(0x01b4, PIN_INPUT, 0) /* (D13) UART0_RXD */
-			AM62LX_IOPAD(0x01b8, PIN_OUTPUT, 0) /* (C13) UART0_TXD */
-		>;
-		bootph-all;
-	};
-
-	core62l_wkup_i2c0_pins_default: core62l-wkup-i2c0-default-pins {
-		pinctrl-single,pins = <
-			AM62LX_IOPAD(0x0010, PIN_INPUT_PULLUP, 0)
-			AM62LX_IOPAD(0x0014, PIN_INPUT_PULLUP, 0)
-		>;
-	};
-
-	core62l_pmic_irq_pins_default: core62l-pmic-irq-default-pins {
-		pinctrl-single,pins = <
-			AM62LX_IOPAD(0x01e8, PIN_INPUT, 0)
-		>;
-	};
-
-	core62l_wdt_pins_default: core62l-wdt-default-pins {
-		pinctrl-single,pins = <
-			AM62LX_IOPAD(0x0040, PIN_OUTPUT, 7)
-		>;
-	};
-
-	core62l_gpio0_pins_default: core62l-gpio0-default-pins {
-		pinctrl-single,pins = <
-			AM62LX_IOPAD(0x0044, PIN_INPUT_PULLDOWN, 7)
-			AM62LX_IOPAD(0x006c, PIN_INPUT_PULLUP, 7)
-		>;
-	};
-
 	evm_rmii1_pins_default: evm-rmii1-default-pins {
 		pinctrl-single,pins = <
 			AM62LX_IOPAD(0x011c, PIN_INPUT, 1)
@@ -565,92 +449,8 @@
 		    <&evm_header_gpio_pins_default>;
 };
 
-&sdhci0 {
-	/* eMMC */
-	pinctrl-names = "default";
-	pinctrl-0 = <&mmc0_pins_default>;
-	non-removable;
-	status = "okay";
-	bootph-all;
-};
-
 &sdhci1 {
-	/* SD/MMC */
-	pinctrl-names = "default";
-	pinctrl-0 = <&mmc1_pins_default>;
 	vmmc-supply = <&vdd_mmc1>;
-	max-frequency = <50000000>;
-	no-1-8-v;
-	disable-wp;
-	status = "okay";
-	bootph-all;
-};
-
-&uart0 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&uart0_pins_default>;
-	status = "okay";
-	bootph-all;
-};
-
-&wkup_i2c0 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&core62l_wkup_i2c0_pins_default>;
-	clock-frequency = <400000>;
-	status = "okay";
-
-	pmic: pmic@30 {
-		compatible = "ti,tps65214";
-		reg = <0x30>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&core62l_pmic_irq_pins_default>;
-		interrupt-parent = <&gic500>;
-		interrupts = <GIC_SPI 224 IRQ_TYPE_LEVEL_HIGH>;
-		system-power-controller;
-
-		buck1-supply = <&vcc_3v3_main>;
-		buck2-supply = <&vcc_3v3_main>;
-		buck3-supply = <&vcc_3v3_main>;
-		ldo1-supply = <&vcc_3v3_main>;
-		ldo2-supply = <&vcc_3v3_main>;
-
-		/* Preserve the regulator voltages selected at power-up. */
-		regulators {
-			buck1_reg: buck1 {
-				regulator-name = "VDD_CORE";
-				regulator-always-on;
-				regulator-boot-on;
-			};
-
-			buck2_reg: buck2 {
-				regulator-name = "SOC_DVDD1V8";
-				regulator-always-on;
-				regulator-boot-on;
-			};
-
-			buck3_reg: buck3 {
-				regulator-name = "VDD_DDR4";
-				regulator-always-on;
-				regulator-boot-on;
-			};
-
-			ldo1_reg: ldo1 {
-				regulator-name = "VDDA_1V8";
-				regulator-always-on;
-				regulator-boot-on;
-			};
-
-			ldo2_reg: ldo2 {
-				regulator-name = "VDD_2V5";
-				regulator-always-on;
-				regulator-boot-on;
-			};
-		};
-	};
-};
-
-&wkup_rtc0 {
-	status = "okay";
 };
 
 &cpsw3g {

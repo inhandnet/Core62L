@@ -212,6 +212,18 @@ int main(int argc, char **argv)
 	assert(!fdt_setprop_string(tree,fdt_path_offset(tree,"/aliases"),ports[1],path)); reject_tree();
 	reset(); assert(!fdt_setprop_string(tree,fdt_path_offset(tree,"/aliases"),ports[1],"ethernet1")); reject_tree();
 	reset(); assert(!fdt_pack(tree)); reject_tree();
+	reset();
+	assert(!core62l_read_identity());
+	assert(!fdt_del_node(tree, fdt_path_offset(tree, "/aliases")));
+	static const char evm[] = "inhand,core62l-evm\0inhand,core62l\0ti,am62l3";
+	assert(!fdt_setprop(tree, 0, "compatible", evm, sizeof(evm)));
+	reject_tree();
+	static const char core_only[] = "inhand,core62l\0ti,am62l3";
+	assert(!fdt_setprop(tree, 0, "compatible", core_only, sizeof(core_only)));
+	memcpy(before, tree, sizeof(tree));
+	assert(!core62l_fixup_identity(tree));
+	assert(!memcmp(before, tree, sizeof(tree)));
+	count++;
 	printf("PASS %d identity cases\n",count);
 	return 0;
 }

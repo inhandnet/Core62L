@@ -41,8 +41,12 @@ if [[ -n ${FACTORY_RECORD:-} ]]; then
 fi
 "${img[@]}" image --loader-dir "$PACKAGE/loader" --fit "$PACKAGE/fitImage" --rootfs "$root/rootfs.img" \
     --mkenvimage "$tools/mkenvimage" "${factory[@]}" --output "$burn"
-"${img[@]}" sdflash "${fit[@]}" --loader-dir "$PACKAGE/loader" --burn "$burn" \
-    --core-dtb "$dtb" --base-tar "$BASE" --output "$sd"
+legacy=()
+if [[ -v SDFLASH_LEGACY_PREFIX ]]; then
+    legacy=(--legacy-flasher-prefix "$SDFLASH_LEGACY_PREFIX")
+fi
+"${img[@]}" sdflash "${legacy[@]}" "${fit[@]}" --loader-dir "$PACKAGE/loader" --burn "$burn" \
+    --core-dtb "$OUT/linux/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtb" --base-tar "$BASE" --output "$sd"
 xz -T4 -6 -c "$sd" > "$sd.xz"
 mv "$sd" "$PACKAGE/installer.img"
 ROOT_IMAGE="$root" bash scripts/bundle-ab.sh "$ota"
