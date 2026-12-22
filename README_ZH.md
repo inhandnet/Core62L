@@ -166,7 +166,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 Debian 13 arm64 基础压缩包 `filesystem/debian/debian13-arm64-base.tar.zst` 使用 Git LFS 存储。克隆后下载：
 
 ```bash
-git lfs install
+git lfs install --skip-repo
 git lfs pull
 ```
 
@@ -639,8 +639,8 @@ cat out/notes/CHANGELOG.zh.md
 | 流程 | 用途 |
 | --- | --- |
 | [CI](.github/workflows/ci.yml) | 检查提交、运行测试、预览变更记录并编译组件。可选的镜像任务不会上传镜像。 |
-| [Release image](.github/workflows/release.yml) | 从源码构建版本标签，生成中英文变更记录并上传草稿。手动运行时只构建候选镜像。 |
-| [Publish validated release](.github/workflows/publish-validated.yml) | 草稿镜像通过板测后公开发布。 |
+| [Release image](.github/workflows/release.yml) | 从源码构建版本标签，生成中英文变更记录并自动发布。手动运行时只构建候选镜像。 |
+| [Record board test](.github/workflows/record-board-test.yml) | 为已发布的镜像补充板测结果。 |
 
 提交标题使用英文约定式格式，例如 `fix(boot): check the module identity`。CI 通过不代表可以发布。
 

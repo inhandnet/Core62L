@@ -104,14 +104,14 @@ def assets(version, folder, raw_size):
 
 
 def finalize(version, folder, image, tested, untested):
-    """Record the board test of the exact draft image."""
+    """Record the board test of the exact release image."""
     path = folder / "release.json"
     data = json.loads(path.read_text())
     sums = dict(reversed(line.split("  ", 1)) for line in (folder / "SHA256SUMS").read_text().splitlines())
-    need(sums["release.json"] == digest(path), "release.json differs from the draft checksums")
-    need(data["version"] == version and data["image"]["sha256"] == sums[data["image"]["name"]], "draft identity")
+    need(sums["release.json"] == digest(path), "release.json differs from the checksums")
+    need(data["version"] == version and data["image"]["sha256"] == sums[data["image"]["name"]], "release identity")
     need(re.fullmatch("[a-f0-9]{64}", image) and image == data["image"]["sha256"],
-         "the tested image is not the draft image")
+         "the tested image is not the release image")
     lists = [[x.strip() for x in text.split(",") if x.strip()] for text in (tested, untested)]
     need(lists[0], "list the tests that passed")
     need(not contains_identifier(tested + "\n" + untested), "remove device and personal identifiers")
@@ -129,18 +129,18 @@ def finalize(version, folder, image, tested, untested):
     (folder / "validation.md").write_text(section)
 
 
-def remote(folder, release):
+def remote(folder, release, draft=True):
     """Compare every listed file with the digests reported by GitHub."""
     data = json.loads(release.read_text())
-    need(data["draft"] is True, "only a draft can be changed")
+    need(data["draft"] is draft, "unexpected release state")
     found = {a["name"]: a for a in data["assets"]}
     sums = dict(reversed(line.split("  ", 1)) for line in (folder / "SHA256SUMS").read_text().splitlines())
     sums["SHA256SUMS"] = digest(folder / "SHA256SUMS")
-    need(set(found) == set(sums), "unexpected or missing draft files")
+    need(set(found) == set(sums), "unexpected or missing release files")
     for name, value in sums.items():
         need(found[name]["state"] == "uploaded" and found[name].get("digest") == "sha256:" + value,
              "remote checksum mismatch: " + name)
-    print(f"All {len(sums)} draft files match.")
+    print(f"All {len(sums)} release files match.")
 
 
 def main():

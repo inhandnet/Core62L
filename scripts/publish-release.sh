@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Upload the files of a tag build to a draft. The draft waits for a board test.
+# Upload the files of a tag build to a draft, compare them, then publish.
 set -euo pipefail
 version=${1:?}
 [[ ${GITHUB_EVENT_NAME:-} == push && ${GITHUB_REF:-} == "refs/tags/$version" ]] || exit 1
@@ -17,4 +17,5 @@ mapfile -t names < <(cut -c67- dist/SHA256SUMS)
 id=$(gh release view "$version" --json databaseId --jq .databaseId)
 gh api "repos/$GH_REPO/releases/$id" > "$RUNNER_TEMP/draft.json"
 python3 -B scripts/release.py remote --folder dist --release "$RUNNER_TEMP/draft.json"
-echo "Draft $version is ready for the board test. It is not public yet."
+gh release edit "$version" --draft=false --latest
+gh release view "$version" --json url --jq .url

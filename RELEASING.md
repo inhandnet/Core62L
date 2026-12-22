@@ -14,14 +14,14 @@ GitHub Actions builds every release from source. Only the release owner can crea
    git push origin V1.0.1
    ```
 
-4. The tag starts **Release image**. It compiles the SDK, checks the images, generates both changelogs and uploads everything to a draft. A draft is not public.
-5. Download the SDFLASH image from the draft, compare it with `SHA256SUMS` and test it on a board.
-6. Run **Actions → Publish validated release** from `master`. Enter the version, the SHA-256 of the tested SDFLASH file, the tests that passed and the functions not tested. The workflow adds `validation.json` and publishes the draft.
+4. The tag starts **Release image**. It compiles the SDK, checks the images, generates both changelogs, uploads everything to a draft and compares the checksums. It then publishes the release automatically.
+5. Download the SDFLASH image from the release, compare it with `SHA256SUMS` and test it on a board.
+6. Run **Actions → Record board test** from `master`. Enter the version, the SHA-256 of the tested SDFLASH file, the tests that passed and the functions not tested. The workflow adds `validation.json` and updates `release.json`, `SHA256SUMS` and the release notes.
 
 ## Rules
 
-- Publish only the image that was tested. Another build has a different digest and needs a new test.
-- A public release is never replaced. Fix problems in a new version.
+- A new release shows `hardwareBootTest: false` until its own image passes a board test. Another build has a different digest and needs a new test.
+- The images of a public release are never replaced. Fix problems in a new version.
 - Published tags cannot be moved or deleted.
 - If a job fails, rerun it. The tag stays in place. A code change needs a new tag.
 - Do not enter serial numbers, addresses or tester names in the workflow inputs.
@@ -36,7 +36,7 @@ GitHub Actions builds every release from source. Only the release owner can crea
 | `Core62L-*-packages.tsv` | Debian packages and source versions |
 | `CHANGELOG.en.md`, `CHANGELOG.zh.md` | Changelogs generated from the commit messages |
 | `release.json` | Metadata used by the developer website |
-| `validation.json` | Board test result, added when the release is published |
+| `validation.json` | Board test result, added after testing |
 | `SHA256SUMS` | Checksums of all files above |
 
 The images use the public TI `custMpk` development key. Products need their own keys, as described in the [README](README.md#92-signing-keys).

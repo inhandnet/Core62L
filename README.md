@@ -166,7 +166,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 The Debian 13 arm64 base archive `filesystem/debian/debian13-arm64-base.tar.zst` is stored with Git LFS. Download it after cloning:
 
 ```bash
-git lfs install
+git lfs install --skip-repo
 git lfs pull
 ```
 
@@ -639,8 +639,8 @@ cat out/notes/CHANGELOG.zh.md
 | Workflow | Purpose |
 | --- | --- |
 | [CI](.github/workflows/ci.yml) | Checks commits, runs tests, previews changelogs and builds the components. The optional image job does not upload an image. |
-| [Release image](.github/workflows/release.yml) | Builds a version tag from source, generates both changelogs and uploads a draft. A manual run only builds a candidate. |
-| [Publish validated release](.github/workflows/publish-validated.yml) | Publishes a draft after its image passed a board test. |
+| [Release image](.github/workflows/release.yml) | Builds a version tag from source, generates both changelogs and publishes the release. A manual run only builds a candidate. |
+| [Record board test](.github/workflows/record-board-test.yml) | Adds the board test result of a published image. |
 
 Use an English conventional commit title, such as `fix(boot): check the module identity`. A passing CI run does not authorize a release.
 
