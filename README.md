@@ -1,79 +1,121 @@
-# Core62L BSP
+# Core62L SDK
 
-[中文](README_ZH.md) · [Downloads and changelog](https://github.com/inhandnet/Core62L/releases) · [Contributing](CONTRIBUTING.md) · [Release procedure](RELEASING.md)
+Board support package for the InHand Core62L system on module (SOM) and the Core62L-EVM carrier, powered by the TI AM62L31.
 
-Board support for the Core62L system on module and the Core62L-EVM carrier in the
-Core62L-EVK kit. The development target is AM62L31 with 1 GiB DDR4 and 8 GB eMMC. Hardware
-validation is pending. An experimental dual-core configuration does not establish
-AM62L32 compatibility.
+[中文](README_ZH.md) · [Downloads and changelog](https://github.com/inhandnet/Core62L/releases) · [Contributing](CONTRIBUTING.md) · [Release procedure](RELEASING.md) · [Security](SECURITY.md)
 
-This repository contains the board sources, build and verification tools,
-system configuration and release automation. Product guides belong in the
-separate product documentation repository.
+> **Warning:** Starting the board with an accepted SDFLASH card erases the eMMC user area without a prompt. Read [Section 5](#5-building-and-flashing-firmware) first.
 
-> **For SDFLASH, eMMC BURN and RAUC OTA, start with [section 12](#ab).**
-> This path uses external credentials and a separate A/B layout. Board testing is pending.
-> **Booting with an accepted SDFLASH card automatically erases the eMMC user area.**
+---
 
-<a id="contents"></a>
+## Table of Contents
 
-## Contents
+- [1. Overview](#1-overview)
+  - [1.1 Components](#11-components)
+  - [1.2 Directory Structure](#12-directory-structure)
+  - [1.3 Version Numbers](#13-version-numbers)
+- [2. Environment Setup](#2-environment-setup)
+  - [2.1 Host System Requirements](#21-host-system-requirements)
+  - [2.2 Clone This Repository](#22-clone-this-repository)
+  - [2.3 Install Host Packages](#23-install-host-packages)
+  - [2.4 Toolchain](#24-toolchain)
+  - [2.5 Base Root Filesystem](#25-base-root-filesystem)
+- [3. U-Boot and Boot Firmware](#3-u-boot-and-boot-firmware)
+  - [3.1 Related Files](#31-related-files)
+  - [3.2 Build Boot Firmware](#32-build-boot-firmware)
+  - [3.3 Build Output](#33-build-output)
+- [4. Linux Kernel](#4-linux-kernel)
+  - [4.1 Related Files](#41-related-files)
+  - [4.2 Build Kernel and Modules](#42-build-kernel-and-modules)
+  - [4.3 Check a Device Tree Change](#43-check-a-device-tree-change)
+  - [4.4 Verify the Components](#44-verify-the-components)
+  - [4.5 Build Checklist by Change Type](#45-build-checklist-by-change-type)
+- [5. Building and Flashing Firmware](#5-building-and-flashing-firmware)
+  - [5.1 Build the Firmware](#51-build-the-firmware)
+  - [5.2 Build Output](#52-build-output)
+  - [5.3 Write the SDFLASH Card](#53-write-the-sdflash-card)
+  - [5.4 Flash with the A/B Loader Installed](#54-flash-with-the-ab-loader-installed)
+  - [5.5 Flash a Blank Board or Replace Other Firmware](#55-flash-a-blank-board-or-replace-other-firmware)
+  - [5.6 Migrate from an Older Loader](#56-migrate-from-an-older-loader)
+- [6. Partition Layout](#6-partition-layout)
+- [7. First Boot and Login](#7-first-boot-and-login)
+  - [7.1 Set the Password](#71-set-the-password)
+  - [7.2 Network and Status Commands](#72-network-and-status-commands)
+  - [7.3 Startup Messages](#73-startup-messages)
+- [8. System Updates](#8-system-updates)
+- [9. Security Configuration](#9-security-configuration)
+  - [9.1 Policy](#91-policy)
+  - [9.2 Signing Keys](#92-signing-keys)
+  - [9.3 Replace Keys on Deployed Systems](#93-replace-keys-on-deployed-systems)
+  - [9.4 Factory Provisioning](#94-factory-provisioning)
+- [10. Hardware Reference](#10-hardware-reference)
+- [11. Standalone SD Development Image](#11-standalone-sd-development-image)
+  - [11.1 Build the Components](#111-build-the-components)
+  - [11.2 Assemble the Image](#112-assemble-the-image)
+  - [11.3 Build a Versioned Candidate](#113-build-a-versioned-candidate)
+- [12. Local Checks and Releases](#12-local-checks-and-releases)
+- [13. Troubleshooting](#13-troubleshooting)
 
-1. [Repository map and build choices](#overview)
-2. [Host setup and checkout](#setup)
-3. [Toolchain and complete build](#full)
-4. [Step-by-step build · TF-A and OP-TEE](#firmware)
-5. [U-Boot, SPL and the boot partition](#uboot)
-6. [Linux RT, device tree and modules](#kernel)
-7. [Verify the component set](#verify)
-8. [Debian 13 development image](#image)
-9. [SD layout and preflight checks](#partition)
-10. [First boot and board verification](#board)
-11. [Local checks, GitHub Actions and releases](#ci)
-12. [Core62L-EVM A/B firmware and security settings](#ab)
+---
 
-<a id="overview"></a>
+## 1. Overview
 
-## 1. Repository map and build choices
+The Core62L-EVK kit combines the Core62L SOM with the Core62L-EVM carrier. This SDK targets the AM62L31 (one Arm Cortex-A53 core) with 1 GiB DDR4 and 8 GB eMMC. An experimental dual-core configuration does not establish AM62L32 compatibility.
 
-The board support package (BSP) targets the Core62L module on its InHand carrier.
-Start at the repository root for every command. Select one build path, then use
-the same output directory for verification and image assembly.
+Check [Releases](https://github.com/inhandnet/Core62L/releases) for the hardware scope, validation status and checksums of a published version. Product guides are maintained separately.
 
-| Goal | Entry point | Result |
+### 1.1 Components
+
+- **Boot firmware**: TF-A 2.15, OP-TEE 4.10 and U-Boot 2026.01, all built from source
+- **Linux kernel**: TI Linux RT 6.18.38 with Core62L device trees
+- **Root filesystem**: Debian 13 (arm64) with Wi-Fi, Bluetooth, cellular, CAN, GPIO and Docker support
+- **Firmware images**: SD installer, eMMC image and signed A/B update bundle
+- **Security**: Signed boot chain, dm-verity, configurable login policy and audit log
+
+### 1.2 Directory Structure
+
+```
+Core62L/
+├── board-support/      # TF-A, OP-TEE, U-Boot and kernel sources, TI firmware
+├── configs/            # Kernel fragments and security.toml
+├── filesystem/         # Base package list, system overlay, initramfs, SD installer
+├── layout/             # A/B partition layout
+├── rootfs/             # Account setup and standalone SD image files
+├── scripts/            # Build, image, signing and check entry points
+├── tests/              # Host tests
+├── .github/workflows/  # CI and release checks
+└── .githooks/          # Commit message check
+```
+
+The build entry points are in `scripts/`. This SDK has no top-level Makefile.
+
+### 1.3 Version Numbers
+
+| Item | Version | Where to check |
 | --- | --- | --- |
-| Build everything needed for the boot chain and kernel | [Full build](#full) | Loaders, Image, device tree, modules and checksums |
-| Check a device-tree edit quickly | [Linux](#kernel) | Checked DTB only |
-| Inspect individual stages | [Firmware](#firmware) and [U-Boot](#uboot) | Separate object trees under a new output directory |
-| Assemble a development disk | [SD image](#image) | Requires the exact external Debian input |
-| Check a proposed change | [CI and releases](#ci) | Tests, proposed changelogs and build checks |
+| Firmware | `V1.0.0` | File name, `/etc/core62l-release` or `sudo core62lctl status` |
+| U-Boot | `2026.01-core62l-1.0.0` | First lines on the serial console |
 
-The image is a development target. Check [Releases](https://github.com/inhandnet/Core62L/releases)
-for a qualified version and matching checksum before using any board media.
+`VER` sets the firmware version. `LOADER_VERSION` sets the U-Boot suffix and defaults to `1.0.0`. Local builds with the public TI development keys use a `-devN` suffix, for example `V1.0.0-dev1`.
 
-### Where to find the scripts
+---
 
-The project uses `scripts/` for the functions often found under `bin/` in
-a TI SDK. Start with [setup-toolchain.sh](scripts/setup-toolchain.sh) to install
-the compiler and [build-bsp.sh](scripts/build-bsp.sh) to build the components.
-The installed toolchain keeps its executables in its own `bin/` directory.
+## 2. Environment Setup
 
-| Directory | Purpose |
+### 2.1 Host System Requirements
+
+| Item | Requirement |
 | --- | --- |
-| [board-support](board-support/) | TI source trees, Core62L changes and the two required TI firmware inputs |
-| [configs](configs/) | Board and runtime kernel fragments |
-| [rootfs](rootfs/) | Input lock, enrollment, network and system services |
-| [scripts](scripts/) | Toolchain, cross-builds, image checks and release verification |
-| [tests](tests/) | Host tests, including negative cases for the release gate |
-| [.github/workflows](.github/workflows/) | CI, tag checks and publication of an approved draft |
-| [.githooks](.githooks/) | Local commit-message check |
+| OS | Ubuntu 24.04 LTS (x86_64) |
+| Filesystem | Case-sensitive, with symbolic link support |
+| Paths | No whitespace in the source, tool or output paths |
+| Privileges | Build as a normal user. Package installation and root filesystem assembly use sudo. |
 
-<a id="setup"></a>
+Use Bash and the system Python. Exit any active Python virtual environment.
 
-## 2. Host setup and checkout
+### 2.2 Clone This Repository
 
-Use a full Git checkout for changelogs. Enable the commit hook and message
-template after reviewing the repository.
+Changelog generation requires the full Git history.
 
 ```bash
 git clone https://github.com/inhandnet/Core62L.git
@@ -82,36 +124,23 @@ git config --local core.hooksPath .githooks
 git config --local commit.template .github/commit-template.txt
 ```
 
-Use an English conventional commit subject such as `fix(boot): check the module identity`.
-The template accepts a bilingual summary in the body. CI checks both the PR
-title and each new commit.
+Run all commands below from the repository root unless noted otherwise.
 
-Use a disposable Ubuntu 24.04 x86-64 host, a case-sensitive filesystem and
-a path without whitespace. Run the build as a normal user. The dependency installer
-and section 12 root filesystem assembly use sudo. Review it before running. Check available
-space for the compiler, kernel objects and disk images. Each uncompressed
-development disk is 2 GiB and staging requires additional space.
+### 2.3 Install Host Packages
+
+Review the script before running it, then add the tools needed for the firmware images:
 
 ```bash
-uname -m
-df -h .
-git status --short --branch
 cat scripts/ci-prepare-host.sh
 bash scripts/ci-prepare-host.sh
+sudo apt-get install erofs-utils cryptsetup-bin gdisk lz4 zstd squashfs-tools gnupg
 ```
 
-Use Bash and the system Python, including Ubuntu's packages for the build
-tools. Install Git and CA certificates before cloning. The test suite also
-requires GnuPG. Exit any active Python virtual environment. Stop at the
-first failed command and diagnose it before continuing.
+The firmware build also needs a host RAUC with verity support. Version 1.13 has been tested. Set `RAUC` to its path if it is not in `PATH`.
 
-<a id="full"></a>
+### 2.4 Toolchain
 
-## 3. Toolchain and complete build
-
-The installer verifies the SHA-256 of Arm GNU Toolchain 15.2.Rel1 for
-AArch64. On success it prints the absolute compiler path. The prefix
-must retain the trailing hyphen. Run these commands in the same shell.
+The installer downloads Arm GNU Toolchain 15.2.Rel1 for AArch64 and verifies its SHA-256:
 
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -119,58 +148,51 @@ gcc=$(bash scripts/setup-toolchain.sh "$PWD/out/compiler")
 export CROSS_COMPILE="${gcc%gcc}"
 "${CROSS_COMPILE}gcc" -dumpmachine
 "${CROSS_COMPILE}gcc" -dumpfullversion
-export JOBS=4
-export OUT="$PWD/out/build-1"
-bash scripts/build-bsp.sh
-(cd "$OUT" && sha256sum --check --quiet components.sha256)
 ```
 
-Expect `aarch64-none-linux-gnu` and a 15.2.x compiler. Use fewer jobs on
-a memory-constrained host. The script refuses to overwrite a build. For
-the next build select a new `OUT`. Reuse an existing compiler in a new shell
-with the following command.
+Expect `aarch64-none-linux-gnu` and a 15.2.x version. To reuse the installed compiler in a new terminal:
 
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
-"${CROSS_COMPILE}gcc" --version
 ```
 
-For an offline compiler install, pass the original Arm archive as the second
-argument to `setup-toolchain.sh`. For offline boot builds set
-`CORE62L_FIXTURE_CACHE` to a directory containing the exact public development
-fixtures listed in [prepare-dev-inputs.sh](scripts/prepare-dev-inputs.sh).
-Online builds retrieve them from upstream. Both paths verify pinned SHA-256
-digests before use. Never supply a private signing key, trust these fixtures
-for production or upload the output directory.
+> **Note:** For an offline install, pass the original Arm archive as the second argument to `setup-toolchain.sh`. For an offline boot build, set `CORE62L_FIXTURE_CACHE` to a directory with the public inputs listed in [prepare-dev-inputs.sh](scripts/prepare-dev-inputs.sh). Both are checked against pinned digests.
 
-| Under `OUT` | Purpose |
+### 2.5 Base Root Filesystem
+
+The firmware build needs a Debian 13 arm64 base archive matching [base.sha256](filesystem/debian/base.sha256). The archive is not stored in this repository. To create a replacement, review the [package list](filesystem/debian/packages.list) and [build script](filesystem/debian/build.sh), then run the script on an isolated host with network access, `mmdebstrap` and AArch64 QEMU binfmt:
+
+```bash
+sudo bash filesystem/debian/build.sh "$HOME/core62l-inputs/new-base.tar.zst"
+```
+
+Debian packages change over time, so a new archive has a different digest. Review its accounts, permissions, firmware and licenses before updating `base.sha256`. Do not change the digest only to pass the check.
+
+---
+
+## 3. U-Boot and Boot Firmware
+
+The full build in [Section 5.1](#51-build-the-firmware) already includes these steps. Use this section to check boot firmware changes separately.
+
+### 3.1 Related Files
+
+| File | Description |
 | --- | --- |
-| `boot/bl1.bin` and `boot/bl31.bin` | TF-A firmware |
-| `boot/bl32.bin` | OP-TEE built from source |
-| `boot/tiboot3.bin`, `boot/tispl.bin`, `boot/u-boot.img` | Boot partition files |
-| `linux/arch/arm64/boot/Image` | Linux RT kernel |
-| `linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb` | Core62L device tree |
-| `linux/modules.order` and `linux/**/*.ko` | Kernel module list and objects |
-| `components.sha256` | Component and module digests relative to `OUT` |
+| `board-support/ti-u-boot-2026.01+git/configs/am62lx_evm_defconfig` | Base U-Boot configuration |
+| `board-support/ti-u-boot-2026.01+git/board/ti/am62lx/` | Core62L startup, module identity and environment |
+| `board-support/ti-u-boot-2026.01+git/arch/arm/dts/k3-am62l3-evm-u-boot.dtsi` | U-Boot device tree additions |
+| `board-support/trusted-firmware-a-2.15+git/` | TF-A, including DDR initialization in BL1 |
+| `board-support/optee-os-4.10.0+git/` | OP-TEE source |
+| `board-support/prebuilt-images/` | Two TI firmware inputs with pinned digests |
 
-### What needs rebuilding?
+The TI EVM file names are kept for easier upstream comparison. The output is not intended for a TI evaluation board.
 
-| Change | Recommended check | Before assembling an image |
-| --- | --- | --- |
-| Linux DTS only | Run the DTB check in section 6. | Rebuild Linux including modules, then repeat section 7. |
-| Kernel source or configuration | Build the kernel and modules together. | Check the effective configuration and module set. |
-| DDR or boot firmware | Start a new full build. | Recheck all loader inputs and the memory map. |
-| Debian overlay or service | Recheck the existing matching components. | Assemble a new image and repeat verification and board tests. |
+> **Note:** TF-A configures DDR before Linux starts. Its DDR4 register table is specific to the 1 GiB module. Changing the Linux memory node alone cannot support another memory size.
 
-<a id="firmware"></a>
+### 3.2 Build Boot Firmware
 
-## 4. Step-by-step build · TF-A and OP-TEE
-
-If the full build passed, skip to [verification](#verify). For a separate
-step-by-step build, start with the compiler prefix set above and a fresh
-directory. Keep `OUT`, `JOBS` and `CROSS_COMPILE` in the same shell through
-the Linux step. This sequence runs the same tools as the full build.
+Set the toolchain prefix from Section 2.4 and choose a new output directory:
 
 ```bash
 export OUT="$PWD/out/steps-1"
@@ -179,74 +201,58 @@ mkdir -p "$OUT"
 bash scripts/prepare-dev-inputs.sh "$OUT/fixtures"
 bash scripts/build-atf.sh
 bash scripts/build-optee.sh
-ls -l "$OUT/boot"/bl{1,31,32}.bin
-```
-
-TF-A BL1 configures DDR before Linux reads the device tree. The TF-A
-wrapper and DDR4 register table are tied to the 1 GiB configuration.
-Changing only Linux memory size cannot adapt a different memory assembly.
-OP-TEE must produce a nonempty pager image with the expected entry point.
-The loader build verifies the memory configuration and compares the exact
-BL1, BL31 and BL32 bytes. See [vendor baseline](VENDOR_BASELINE.md).
-
-<a id="uboot"></a>
-
-## 5. U-Boot, SPL and the boot partition
-
-The build starts with `am62lx_evm_defconfig` in the TI U-Boot tree.
-The `board/ti/am62lx/` code and the TI device trees carry the Core62L
-adaptations. The original EVM filenames do not imply binary compatibility
-with a TI evaluation board. Continue in the same shell.
-
-```bash
 u="$PWD/board-support/ti-u-boot-2026.01+git"
 bash scripts/build-uboot.sh "$u" "$OUT/uboot" AM62L31
 /usr/bin/python3 -I scripts/check-uboot.py "$OUT/uboot" AM62L31
 bash scripts/build-boot.sh
-ls -l "$OUT/boot"/{tiboot3.bin,tispl.bin,u-boot.img}
 ```
 
-The checker examines the SPL and main U-Boot trees. Binman combines
-the verified components with two digest-pinned TI firmware files.
-An unexpected firmware digest, missing boot input or mismatched FIT entry
-stops the build. Do not combine loaders from another hardware configuration.
-Run the boot steps again in a fresh directory after a DDR, TF-A, OP-TEE,
-U-Boot or firmware change.
+This builds the loader for the standalone SD image. The A/B loader uses [build-ab-uboot.sh](scripts/build-ab-uboot.sh) and is packaged by the full firmware build.
 
-The raw SPL and U-Boot binaries remain in `$OUT/uboot/spl/u-boot-spl.bin`
-and `$OUT/uboot/u-boot.bin`. Use the three assembled files in `$OUT/boot` for
-the FAT partition. For an early boot failure, compare the stage reached
-on the console with the following inputs.
+### 3.3 Build Output
 
-| File | Selected inputs |
+| File under `$OUT/boot` | Description |
 | --- | --- |
 | `tiboot3.bin` | BL1, TI system firmware, board configuration and certificate |
 | `tispl.bin` | BL31, BL32, SPL, TI system firmware, board configuration and certificate |
-| `u-boot.img` | U-Boot, U-Boot device tree and FIT hashes |
+| `u-boot.img` | U-Boot, its device tree and FIT hashes |
 
-<a id="kernel"></a>
+---
 
-## 6. Linux RT, device tree and modules
+## 4. Linux Kernel
 
-The kernel uses TI Linux RT 6.18.38. The configuration order is
-`defconfig`, `ti_arm64_prune.config`, `ti_rt.config`, then
-[hardware.config](configs/hardware.config) and [runtime.config](configs/runtime.config).
-The script checks the effective configuration after `olddefconfig`.
-Edit the source fragment for permanent changes. An edit to `.config` alone
-can be lost the next time the configuration is generated.
+### 4.1 Related Files
+
+Device trees are in `board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/`:
+
+| File | Description |
+| --- | --- |
+| `k3-am62l3-core62l.dtsi` | SOM hardware shared by both device trees |
+| `k3-am62l3-evm.dts` | Complete Core62L-EVM device tree |
+| `k3-am62l3-core62l.dts` | SOM-only device tree used by the SD installer |
+
+The build applies `defconfig`, `ti_arm64_prune.config`, `ti_rt.config`, [hardware.config](configs/hardware.config) and [runtime.config](configs/runtime.config) in that order. Put permanent configuration changes in one of the last two files.
+
+### 4.2 Build Kernel and Modules
+
+Continue in the terminal used for Section 3.2:
 
 ```bash
 bash scripts/build-linux.sh
 dtb="$OUT/linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb"
 /usr/bin/python3 -I scripts/check-linux.py "$dtb" AM62L31
 cat "$OUT/linux/include/config/kernel.release"
-wc -l "$OUT/linux/modules.order"
 ```
 
-For a device-tree-only check, change
-`board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-evm.dts`
-and run the following in a subshell. This preserves the output selection
-of the full build. A DTB-only run cannot produce a disk image.
+| File under `$OUT/linux` | Description |
+| --- | --- |
+| `arch/arm64/boot/Image` | Kernel image |
+| `arch/arm64/boot/dts/ti/k3-am62l3-*.dtb` | Core62L device trees |
+| `modules.order`, `**/*.ko` | Module list and kernel modules |
+
+### 4.3 Check a Device Tree Change
+
+This builds only the device trees in a separate directory. It cannot be used to assemble an image.
 
 ```bash
 (
@@ -258,15 +264,7 @@ of the full build. A DTB-only run cannot produce a disk image.
 )
 ```
 
-<a id="verify"></a>
-
-## 7. Verify the component set
-
-Use the directory containing the complete build. The component checker
-compares `modules.order` with the actual module set, checks U-Boot, memory
-and the Linux device tree and writes a relative checksum manifest.
-A checksum command with `--quiet` prints nothing on success. Check the exit
-status before assembling an image.
+### 4.4 Verify the Components
 
 ```bash
 bash scripts/check-components.sh "$OUT"
@@ -274,28 +272,307 @@ bash scripts/check-components.sh "$OUT"
 /usr/bin/python3 -IB scripts/check_image.py --components "$OUT"
 ```
 
-| Symptom | What to check |
+`--quiet` prints nothing on success. Check that the exit status is 0.
+
+### 4.5 Build Checklist by Change Type
+
+| Change type | Required steps for new firmware |
 | --- | --- |
-| Existing output or compiler directory | Reuse the installed compiler and select a new build directory. |
-| Wrong compiler target | Check the full prefix, including the final hyphen. |
-| Missing or unexpected development fixture | Verify network access or the three cached files against the installer hashes. |
-| Missing kernel option | Inspect the fragment and its dependencies in the generated `linux/.config`. |
-| DTB or memory mismatch | Match the AM62L31 build, DDR table, loader and Linux outputs. |
-| Module set mismatch | Use a clean output directory and finish the full kernel and module build. |
-| Input download or digest error | Match the exact input filename, release tag, archive size and hash in the input lock. |
+| Device tree, kernel source or configuration | Full build with a new `OUT` |
+| DDR, TF-A, OP-TEE or U-Boot | Full build with a new `OUT` |
+| Loader version, TA public key, provisioning or partition layout | Full build with a new `OUT` |
+| System overlay, services or `security.toml` policy | `build-ab.sh images` with the existing `OUT` and a new `BUILD_DIR` |
 
-<a id="image"></a>
+---
 
-## 8. Debian 13 development image
+## 5. Building and Flashing Firmware
 
-The [input lock](rootfs/input.lock) identifies the required Debian 13 arm64
-archive. The build checks its exact filename, size, compressed and expanded
-digests and package inventory. The archive is a separate dependency. If it
-is unavailable, stop at component verification. Do not substitute another
-Debian archive or change the lock just to pass the check.
+### 5.1 Build the Firmware
 
-Set `OUT` to the complete component output and replace the example path.
-Build as a normal user. The destination must be new.
+Without `KEYS`, a `-devN` build uses the public TI `custMpk` development key for the boot chain, the FIT images and RAUC. OP-TEE trusted applications use a separate key. The profile is stored in `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`.
+
+> **Security note:** The TI development private key is public and cannot prove who built the firmware. Use it only on isolated development boards, never for production, releases or eFuse programming.
+
+Use a new `OUT` for every full build:
+
+```bash
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
+export BASE="$HOME/core62l-inputs/base.tar.zst"
+unset KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
+export OUT="$HOME/core62l-build-01"
+export VER=V1.0.0-dev1 JOBS=4
+bash scripts/build-ab.sh
+(cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
+```
+
+To rebuild only the images after a policy or root filesystem change, keep `OUT`, `BASE`, `VER` and any `KEYS` setting, then use a new `BUILD_DIR`:
+
+```bash
+export BUILD_DIR="$HOME/core62l-images-02"
+export POLICY="$PWD/configs/security.toml"
+bash scripts/build-ab.sh images
+(cd "$BUILD_DIR/package/images" && sha256sum -c SHA256SUMS)
+```
+
+### 5.2 Build Output
+
+| File | Purpose |
+| --- | --- |
+| `Core62L-SDFLASH-*.img.xz` | SD card installer. Verifies the board, target and payload, then writes the eMMC. |
+| `Core62L-BURN-*.img` | Initial eMMC user area image. The same image is embedded in SDFLASH. |
+| `Core62L-*.raucb` | Signed update for a system that already uses this A/B layout |
+| `SHA256SUMS` | Checksums for detecting transfer errors |
+
+The build verifies the partition table, U-Boot environment, boot certificates, FIT signatures, dm-verity and RAUC contents. `PENDING-VALIDATION.txt` means that the build has not been tested on a board.
+
+### 5.3 Write the SDFLASH Card
+
+Writing erases the whole card. Compare `lsblk` before and after inserting the card, and replace `/dev/sdX` with the whole card device, not a partition:
+
+```bash
+lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
+sudo umount /dev/sdX?*
+xz -dc Core62L-SDFLASH-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+sync
+```
+
+`umount` reports an error if the card is not mounted. You can also write the `.img.xz` file with balenaEtcher.
+
+### 5.4 Flash with the A/B Loader Installed
+
+> **Warning:** This erases the eMMC user area. Back up your data first. SDFLASH can also reinstall the same or an older version, so store installer cards safely.
+
+1. Connect UART0 at 115200 8N1. Disconnect power, insert the card and power on. Keep the normal eMMC boot setting.
+2. Check the serial output for these lines:
+
+   ```
+   startup: boot medium eMMC (mmc0)
+   startup: checking SD for flasher.itb
+   SDFLASH card; starting the flasher
+   ```
+
+3. Keep the power on until `done:` and `written to the eMMC` appear.
+4. Remove the card. The board restarts from eMMC automatically.
+
+An empty slot or a data card does not affect eMMC boot. If the installer signature is rejected, U-Boot prints `SDFLASH card not used` and continues from eMMC. If the ROM started from the SD card, U-Boot stops instead.
+
+### 5.5 Flash a Blank Board or Replace Other Firmware
+
+Use this method when the eMMC is empty or its loader does not check the SD card. The steps apply only to Core62L-EVM V1.0 with a 2×20 J10 header and default eMMC boot. Check the carrier documentation if your board differs.
+
+1. Disconnect power. Counting from the pins 1 and 2 end of J10, place a jumper on the 15th pair, **pins 29–30**. This sets BOOTMODE[9] high. Leave the other jumpers in place.
+2. Insert the card and power on. Check for U-Boot `1.0.0` and these lines:
+
+   ```
+   Trying to boot from MMC2
+   startup: boot medium SD card (mmc1)
+   SDFLASH card; starting the flasher
+   ```
+
+3. Wait for `done:` and `written to the eMMC`.
+4. Disconnect power **before** removing the card and the jumper, then power on again.
+5. Check for `startup: boot medium eMMC (mmc0)` and the new firmware version.
+
+The installer reports the model as `InHand Core62L (core only)` because it uses only SOM hardware. The installed system reports `InHand Core62L on Core62L-EVM`.
+
+### 5.6 Migrate from an Older Loader
+
+If an older loader reports `installer boot required`, check `Kernel command line` on the serial console. The installer normally accepts only `som.flasher=1`. For an approved migration, set `SDFLASH_LEGACY_PREFIX` to the part before `.flasher=1` in the older argument, rebuild, then unset it.
+
+> **Warning:** An older loader may erase the eMMC as soon as the board starts with this card inserted.
+
+---
+
+## 6. Partition Layout
+
+The eMMC layout is defined in [layout.toml](layout/layout.toml):
+
+| Partition | Start | Size | Contents |
+| --- | ---: | ---: | --- |
+| `loader` | 1 MiB | 15 MiB | `tiboot3.bin`, `tispl.bin`, `u-boot.img` |
+| `boot_a` | 16 MiB | 32 MiB | Signed FIT for slot A |
+| `rootfs_a` | 48 MiB | 384 MiB | Read-only EROFS and dm-verity data for slot A |
+| `boot_b` | 432 MiB | 32 MiB | Signed FIT for slot B |
+| `rootfs_b` | 464 MiB | 384 MiB | Read-only EROFS and dm-verity data for slot B |
+| `audit` | 848 MiB | 32 MiB | Audit log |
+| `persist` | 880 MiB | 32 MiB | Persistent system data |
+| `userdata` | 912 MiB | Remaining space | Writable system layer and user data |
+
+The initial image lists only `loader` in its partition table. U-Boot adds the other partitions at first boot. Slot A starts as the confirmed system and slot B starts empty.
+
+---
+
+## 7. First Boot and Login
+
+### 7.1 Set the Password
+
+There is no default password. On a new installation:
+
+1. Connect UART0 at 115200 8N1 and wait for `login:`.
+2. Enter `debian`.
+3. Enter and confirm a password with at least 12 characters from three of these classes: lowercase, uppercase, digits and symbols.
+4. After `Setup complete`, the normal login prompt appears **without a restart**. Log in as `debian` with the new password.
+
+A blank password, Ctrl+C or Ctrl+D returns to `login:`. SSH stays disabled until setup is complete. Each board creates its own SSH host keys, and root remains locked.
+
+### 7.2 Network and Status Commands
+
+| Port | Default configuration |
+| --- | --- |
+| First Ethernet port | IPv4 DHCP |
+| Second Ethernet port | Static `192.168.4.100/24`, no default route |
+
+These commands only read the system status:
+
+```bash
+sudo core62lctl status
+sudo core62lctl security
+sudo core62lctl audit
+nmcli device status
+mmcli -L
+bluetoothctl show
+```
+
+Docker starts on first use, or after boot if containers already exist. The first user is not added to the `docker` group.
+
+### 7.3 Startup Messages
+
+Kernel messages and service status remain visible on the serial console. These messages can appear on a working development board:
+
+| Message | Meaning and action |
+| --- | --- |
+| `low voltage detected, date/time is not reliable until set` | The RTC lost power or was never set. Connect to the network and wait for time synchronization. If the message returns after a power cycle, check the RTC backup supply. |
+| `Use random MAC address` | The board has no factory identity record, so its Ethernet addresses are random. |
+| `Fixed dependency cycle(s)` | Information only. The kernel resolved references between display devices. |
+
+To check the clock, run `date -u` and `chronyc tracking`.
+
+U-Boot has networking disabled. It reads the serial number and Ethernet addresses from eMMC boot0 or boot1 and passes them to Linux. A board without a valid record continues to start normally.
+
+---
+
+## 8. System Updates
+
+An update is written to the inactive slot and starts after a separate reboot:
+
+```bash
+sudo core62lctl update /path/to/approved.raucb
+sudo reboot
+```
+
+After the restart, check the version, active slot and update status:
+
+```bash
+sudo core62lctl status
+```
+
+The new slot is confirmed only when setup is complete, the mounts work and dm-verity is healthy. After three unconfirmed attempts, the next boot returns to the previous slot. The shared loader and user data are not rolled back.
+
+- The default policy rejects firmware older than the running version. SDFLASH does not apply this limit.
+- An older standalone SD system cannot install the `.raucb` file directly.
+- The shared loader is replaced only when the bundle has a higher `LOADER_VERSION`.
+
+---
+
+## 9. Security Configuration
+
+### 9.1 Policy
+
+Edit [security.toml](configs/security.toml), or set `POLICY` to a local copy. It is signed as part of the system initramfs.
+
+| Section | Controls |
+| --- | --- |
+| `[ota]` | Downgrade policy: `current`, `minimum` or `none` |
+| `[audit]` | Access event logging |
+| `[ssh]` | SSH password login. Test public key and serial login before disabling it. |
+| `[account]` | Password length, character classes and login lockout |
+| `[provision]` | Factory provisioning, disabled by default |
+
+Audit events are written to the journal and `/audit/som.log`. The log rotates at 1 MiB and keeps 16 files. sudo command arguments are omitted.
+
+### 9.2 Signing Keys
+
+For a custom build, set `KEYS` to a directory outside the repository and check it before building:
+
+```bash
+export KEYS=/path/to/core62l-keys
+python3 -IB scripts/sdk-security.py check --keys "$KEYS"
+```
+
+| Path under `KEYS` | Purpose |
+| --- | --- |
+| `boot/custMpk.key`, `boot/custMpk.crt` | Boot chain and SPL. RSA-4096, exponent 65537. |
+| `fit/core62l.key`, `fit/core62l.crt` | System and installer FIT. Use a separate RSA-4096 pair. |
+| `optee/ta-public.pem` | OP-TEE trusted application public key. RSA-3072 or 4096, exponent 65537. |
+| `ota/signer.key`, `ota/signer.crt`, `ota/keyring.pem` | RAUC signing key, certificate and trusted certificates |
+| `release/signer.txt`, `release/core62l.gpg` | Optional release signing fingerprint and public keyring |
+
+Use different keys for each purpose. Set the directory mode to 0700 and private key modes to 0600 or 0400. Never upload private keys, factory records or a full output directory.
+
+The [sdk-security.py](scripts/sdk-security.py) tool also provides:
+
+- `init-dev`: create a separate TI development profile. It uses `fit/custMpk.key` and `fit/custMpk.crt`.
+- `init-test`: create independent 30-day test credentials.
+- `export-release-trust`: export public release keys for review.
+
+### 9.3 Replace Keys on Deployed Systems
+
+- **RAUC**: First ship an update signed by the old key that trusts both certificates. Verify the new signature and rollback before removing the old certificate.
+- **FIT**: Both slots share one loader, so a normal update rejects a different FIT public key.
+- **Boot root**: A locked device always requires the key already fused into the chip.
+
+### 9.4 Factory Provisioning
+
+Provisioning is disabled in standard builds. It requires separate approval, a dedicated full build, non-test keys and an external `FACTORY_RECORD`.
+
+> **Warning:** Locking the device is irreversible. Validate power, reset, device type and recovery on dedicated hardware first.
+
+---
+
+## 10. Hardware Reference
+
+This table describes the software configuration. Confirm the carrier revision and connectors before attaching equipment.
+
+| Function | Configuration |
+| --- | --- |
+| Memory | 1 GiB DDR4 at `0x80000000` |
+| Storage | `mmc0` eMMC, `mmc1` SD card, `mmc2` SDIO Wi-Fi |
+| Debug console | UART0, `ttyS0`, 115200 8N1 |
+| Serial ports | UART1 (RS-485), UART4 |
+| Ethernet | Two 10/100 Mbps RMII ports |
+| CAN | `can0` (MCAN0), `can1` (MCAN2) |
+| Wireless | RTL8821CS, SDIO Wi-Fi and UART Bluetooth |
+| Cellular | USB modem support for EC200M, EC200S and EC200G |
+| Display | 1024×600 LVDS panel through an SN65DSI83 bridge |
+| Touch | Optional I2C touch panel |
+| USB | Two USB host controllers |
+| Audio | TLV320AIC3106 headphone and microphone |
+| Analog input | Four ADC channels |
+| SPI | SPI NOR flash on SPI0 |
+| RTC | PCF8563 (`rtc0`), SoC RTC (`rtc1`) |
+| Watchdog | External GPIO watchdog, 30-second kernel timeout setting |
+
+A driver or running service does not prove that an interface works. Test each required interface on the target carrier.
+
+---
+
+## 11. Standalone SD Development Image
+
+This older development path runs Debian directly from the SD card. It does not install the eMMC and is separate from the A/B firmware in Section 5.
+
+### 11.1 Build the Components
+
+```bash
+export JOBS=4
+export OUT="$PWD/out/build-1"
+bash scripts/build-bsp.sh
+(cd "$OUT" && sha256sum --check --quiet components.sha256)
+```
+
+### 11.2 Assemble the Image
+
+Use the archive named in the [input lock](rootfs/input.lock). The build checks its size, digest and package list. This archive is different from `BASE` in Section 5.
 
 ```bash
 base=/path/to/debian13-arm64-20261201T000000Z.tar.xz
@@ -306,23 +583,22 @@ img="$PWD/out/image-1"
   --image "$img/core62l-development.img"
 xz --test "$img/core62l-development.img.xz"
 sha256sum "$img/core62l-development.img.xz"
+sfdisk --list "$img/core62l-development.img"
 ```
 
-Keep `verified.json`, `packages.tsv` and `core62l-development.spdx.json` with
-the image for local review. Check the exact compressed digest. Independent
-builds can produce different disk digests even when the installed files
-match. Never transfer a hardware result between different images.
+| Region | Start sector | Initial size | Contents |
+| --- | ---: | ---: | --- |
+| Reserved | 0 | 1 MiB | MBR and alignment |
+| BOOT, FAT32 | 2,048 | 64 MiB | Loaders and `sysconfig.txt` |
+| rootfs, ext4 | 133,120 | 1,983 MiB | Kernel, device tree, modules and Debian |
 
-### Build a versioned candidate for board testing
+The first boot expands the root partition to use the whole card, then follows the password steps in Section 7.1. The optional [sysconfig.txt](rootfs/sysconfig.txt) supports `user_name`, `user_password` and `user_ssh_key`. It is stored as plain text, so prefer entering the password on the console.
 
-For release maintainers only. Use a separate clean checkout of the exact
-reviewed commit, including no ignored build files. Use the same Ubuntu
-dependencies as above, the two original locked archives and a fresh path
-outside the checkout. Substitute the actual paths and intended version.
-The script installs the verified compiler, rebuilds every component and
-assembles a fresh disk. It uses the same public boot development fixtures,
-intended only for compatible hardware. Confirm the device security type
-and loader suitability before requesting permission for any board work.
+> **Note:** This image has not been qualified on hardware. Keep `verified.json`, `packages.tsv` and the SPDX file with the image they describe.
+
+### 11.3 Build a Versioned Candidate
+
+For release maintainers. Use a separate clean checkout of the reviewed commit and an output path outside the repository:
 
 ```bash
 work="$HOME/core62l-candidate-1"
@@ -335,139 +611,13 @@ export JOBS=4
   --image "$work/image/core62l-V1.0.0.img" --candidate V1.0.0 "$(git rev-parse HEAD)"
 ```
 
-The candidate has `VERSION` and `SOURCE_COMMIT` in `/etc/core62l-release`.
-The build checks both fields against the raw disk. Under `$work/image`,
-keep `core62l-V1.0.0.img.xz`, the SPDX inventory, `packages.tsv` and
-`verified.json` together. The receipt records `hardwareBootTest: false`.
-No tag, draft, upload, signature or hardware operation is performed.
-For an approved draft only the exact compressed disk is staged first.
-Test the downloaded draft bytes and keep that same digest through signing.
-Never rename a development image into a candidate or publish the build tree.
-See [the release procedure](RELEASING.md).
+The image records its version and source commit in `/etc/core62l-release`. The script does not create a tag, upload files or test hardware. Test and publish the same compressed file. Follow the [release procedure](RELEASING.md).
 
-<a id="partition"></a>
+---
 
-## 9. SD layout and preflight checks
+## 12. Local Checks and Releases
 
-The initial 2 GiB disk uses an MBR and 512-byte sectors. Inspect it
-without mounting or writing a device.
-
-```bash
-sfdisk --list "$img/core62l-development.img"
-```
-
-| Region | Start | Initial size | Contents |
-| --- | ---: | ---: | --- |
-| Reserved | 0 | 1 MiB | MBR and alignment |
-| BOOT · FAT32 | 2,048 | 64 MiB | `tiboot3.bin`, `tispl.bin`, `u-boot.img`, `sysconfig.txt` |
-| rootfs · ext4 | 133,120 | 1,983 MiB | `/boot/Image`, `/boot/dtb/ti/k3-am62l3-evm.dtb`, modules and user space |
-
-The BOOT partition mounts at `/boot/firmware`. The first boot service can
-expand the root partition. Reserve the entire card for this purpose.
-The development disk has not been qualified for flashing. Do not write it
-to a device or use intermediate files as disk images. For a released image,
-follow the version-specific instructions and verify its signed checksums
-before writing any media.
-
-### Hardware configuration in the sources
-
-Read the [Linux board DTS](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-evm.dts)
-and [U-Boot environment](board-support/ti-u-boot-2026.01+git/board/ti/am62lx/am62lx.env)
-together. The following settings describe this build. Confirm the carrier
-revision and port mapping on the board before connecting equipment.
-
-| Item | Configuration |
-| --- | --- |
-| Model | `InHand Core62L on Core62L-EVM` |
-| DDR4 | One 1 GiB bank at `0x80000000`, size `0x40000000` |
-| Storage | `mmc0` eMMC, `mmc1` SD. U-Boot defaults to `1:2` and `/boot`. |
-| Console | UART0, `ttyS0`, 115200 8N1 |
-| Network | `ethernet0` and `ethernet1` map to CPSW ports 1 and 2. |
-| CAN | `can0` and `can1` reference MCAN0 and MCAN2. |
-
-<a id="board"></a>
-
-## 10. First boot and board verification
-
-### Console enrollment and networking
-
-The dedicated SD image reserves the entire card. The first boot service checks
-the board and SD layout before extending the second partition into all
-unallocated tail space. Never use shared media. Enrollment uses the local
-115200 8N1 console. The default user is `debian`. There is no default password.
-A [configuration template](rootfs/sysconfig.txt) supports only `user_name`,
-`user_password` and `user_ssh_key`. Prefer entering the password on the console.
-The FAT volume stores plain text and deleting a file cannot guarantee erasure.
-Check the displayed SSH host key fingerprint before relying on a remote login.
-
-Normal networking requires completed enrollment. The first wired interface
-requests IPv4 DHCP. The second uses 192.168.4.100/24 without a default route.
-The image includes Avahi. Confirm physical port mapping, hardware identity,
-expansion and recovery on the intended revision before relying on these settings.
-
-### Development tools
-
-The development image includes Python 3, pip, venv, bindings for serial,
-CAN and GPIO, and the Docker client and engine. The system enables the
-local Docker socket after enrollment. A client request starts the daemon
-and pulls in containerd. The first administrator does not join the docker
-group. Running containers and using network bridges still require validation
-on the board.
-
-### Watchdog during enrollment
-
-The system manager requests a 30-second runtime watchdog even while the
-console waits for a password. The second phase of reboot does not request
-a watchdog timeout. These settings use systemd's default watchdog device.
-On the target board, verify which driver owns that device and confirm the
-handoff from the bootloader. The timeout request does not establish the
-external reset interval or guarantee operation during suspend.
-
-### Module identity
-
-Main U-Boot reads the serial number and two Ethernet addresses from eMMC.
-It uses the first complete, valid record in boot0 or boot1 and returns to the
-previous hardware partition. An error restoring the partition stops startup.
-If the records are readable but neither is usable, U-Boot leaves the device
-tree unchanged without a warning. U-Boot prints a warning if it cannot read
-either copy. U-Boot networking is disabled.
-Linux receives valid serial numbers and Ethernet addresses through the device tree
-and initializes both ports on the EVM.
-The board code does not provision devices or save identity data to the
-environment. Keep serial numbers, addresses and raw records out of reports.
-
-After an authorized hardware test, confirm the serial number and both port
-assignments against the production record locally. Record only pass or fail.
-
-### Checks on authorized hardware
-
-After approval and enrollment, the following read-only commands help
-correlate the running system with the build. Review output locally. Do not
-post raw addresses, identifiers or logs. A running service alone does not
-prove that the interface, peripheral or watchdog works.
-
-```bash
-uname -r
-tr -d '\0' </proc/device-tree/model
-findmnt /
-findmnt /boot/firmware
-systemctl --failed
-systemctl is-active docker.socket
-python3 --version
-```
-
-Verify the root mount and expansion on the intended card, console handoff,
-DHCP and the direct link separately. Check the watchdog handoff, reconnect
-after a controlled restart, and validate actual container behavior before
-qualifying a board. The checks in this repository cannot certify hardware.
-
-<a id="ci"></a>
-
-## 11. Local checks, GitHub Actions and releases
-
-Run the policy suite and preview the two language files before opening a PR.
-The tests use temporary Git repositories and synthetic fixtures. Install the
-test dependencies listed in [CI](.github/workflows/ci.yml) before running them.
+Run the tests and preview both changelogs before opening a PR:
 
 ```bash
 /usr/bin/python3 -B -m unittest discover -s tests -v
@@ -476,261 +626,27 @@ cat out/notes/CHANGELOG.en.md
 cat out/notes/CHANGELOG.zh.md
 ```
 
-| Trigger | Jobs and limits |
+| Workflow | Purpose |
 | --- | --- |
-| [PR or push to master](.github/workflows/ci.yml) | `commit-message` runs tests and checks submitted titles. `validate-release` generates proposed changelogs. `build-bsp` compiles components and uploads checksums. |
-| Manual CI with `build_image` | Checks the pinned Debian build-input attachment when available. No disk image is uploaded. |
-| [Approved annotated version tag](.github/workflows/release.yml) | Checks the source and release operator, then generates both changelogs. |
-| [Approved draft](.github/workflows/publish-validated.yml) | Defaults to read-only verification. An explicit publish request repeats all checks before making the same draft public. |
+| [CI](.github/workflows/ci.yml) | Checks commits, runs tests, previews changelogs and builds the components. The optional image job does not upload an image. |
+| [Release](.github/workflows/release.yml) | Checks an approved version tag and generates both changelogs. |
+| [Publish](.github/workflows/publish-validated.yml) | Verifies an approved draft. Publishing requires an explicit request. |
 
-The final workflow checks the tag and commit, exact draft assets, offline
-signature, image SHA-256, release manifest, hardware report and release
-notes. Follow [RELEASING.md](RELEASING.md) for prerequisites and inputs.
-The signing key stays offline. A green CI run does not authorize a release.
+Use an English conventional commit title, such as `fix(boot): check the module identity`. A passing CI run does not authorize a release.
 
-See [contributing](CONTRIBUTING.md), [security reporting](SECURITY.md),
-[TI source baseline](VENDOR_BASELINE.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
+See also the [TI source baseline](VENDOR_BASELINE.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
 
-<a id="ab"></a>
+---
 
-## 12. Core62L-EVM A/B firmware and security settings
+## 13. Troubleshooting
 
-Use this path for the AM62L31 with 1 GiB DDR4 and 8 GB eMMC. Sections 3–10 cover the
-separate SD development system. **Booting SDFLASH erases and rewrites the eMMC user area.**
-The older SD layout cannot install this OTA directly. These host commands create and
-check regular files only. Leave the board disconnected.
-
-### Build the three artifacts
-
-Follow section 2 for host dependencies and section 3 for the compiler. Also install
-Python 3.11+, OpenSSL, `erofs-utils`, `cryptsetup-bin` (including `veritysetup`),
-`gdisk`, `mtools`, `dosfstools`, `cpio`, `lz4`, `zstd`, `xz-utils`, `squashfs-tools`
-and a verity-capable host RAUC (tested with 1.13, set `RAUC` to override the executable).
-EROFS assembly uses sudo to preserve ownership and permissions.
-
-Obtain a trusted Debian 13 ARM64 base archive matching [base.sha256](filesystem/debian/base.sha256).
-The archive is an external input. Check its provenance and digest before building.
-To prepare a replacement, review the [package list](filesystem/debian/packages.list)
-and [recipe](filesystem/debian/build.sh). On an isolated, networked host with `mmdebstrap`
-and AArch64 QEMU binfmt registered, run
-`sudo bash filesystem/debian/build.sh "$HOME/core62l-inputs/new-base.tar.zst"`.
-Package repositories change over time. Review accounts, permissions, firmware,
-dependencies and redistribution rights before updating the local digest pin and BASE.
-Investigate any unexplained checksum mismatch.
-
-Run from the repository root. With `KEYS` unset, numbered `Vx.y.z-devN` builds use
-the public TI `custMpk` development key and certificate for the boot chain, system
-and installer FITs, and RAUC. Section 3 describes the pinned upstream inputs
-and `CORE62L_FIXTURE_CACHE` for offline builds. The development profile lives in
-`${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`. OP-TEE uses a separate TA key.
-**The TI private key is public. It cannot authenticate the publisher. Use only on
-isolated development hardware. Never use it for production, release or eFuses.**
-Create the parent directory of OUT first and use paths without whitespace.
-
-```bash
-export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
-export BASE="$HOME/core62l-inputs/base.tar.zst"
-unset KEYS
-export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev6 JOBS=4
-unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
-bash scripts/build-ab.sh
-(cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
-```
-
-| File pattern | Purpose and checks |
+| Symptom | What to check |
 | --- | --- |
-| `*BURN-*.img` | Initial eMMC user-area image with loader, redundant environment, A-slot FIT and EROFS with its hash tree. The initial GPT names only the loader. U-Boot expands it at first boot. |
-| `*SDFLASH-*.img.xz` | SD installer. Starting with 1.1.2, the A/B loader checks for an installer on both eMMC and SD boot. Its dedicated initramfs checks the core-only device tree, boot flag, media, capacity and compressed payload, verifies readback and writes the disk head last. |
-| `Core62L-*.raucb` | RAUC verity bundle for a matching A/B installation. Updates the inactive system slot and evaluates the shared loader separately. |
-
-`SHA256SUMS` detects transfer errors. The full workflow also checks the initial GPT,
-redundant environment CRCs, boot certificates, SPL, system and installer FIT signatures,
-dm-verity and the signed RAUC contents. The installer must contain an exact copy of
-BURN. The loader, FIT and rootfs in the bundle must match the bytes in BURN.
-`PENDING-VALIDATION.txt` indicates that board testing is outstanding. Keep these test
-keys and the example development version out of production and release workflows.
-
-### Check both boot paths on the EVM
-
-**The installer automatically erases and rewrites the eMMC user area.** Back up
-any data you need and confirm that the device can be erased before proceeding.
-The running U-Boot decides whether to launch the installer. All A/B profiles
-require a signed installer FIT. Keep old cards secure. SDFLASH can reinstall
-the same or an older version because RAUC version checks apply only to OTA.
-
-#### With A/B loader 1.1.2 or later installed
-
-1. Development and production builds both check for an installer by default.
-   Keep the eMMC boot setting. With power off, insert the card and power on.
-   Look for `startup: boot medium eMMC (mmc0)` and, on card detection,
-   `startup: checking SD for flasher.itb`. Finding the file prints
-   `SDFLASH card; starting the flasher`. Signature and payload checks follow.
-2. An empty slot or a data card allows normal eMMC boot. If U-Boot rejects
-   the installer, it prints `SDFLASH card not used` and tries eMMC. If eMMC boot
-   fails, it checks for an installer again before trying signed SD rescue.
-   On direct ROM SD boot a rejected installer stops the boot to keep that card
-   out of system disk handling.
-3. Maintain power during writes and verification. Wait for `done:` and
-   `written to the eMMC`, check the version, then remove the card to restart.
-   If you changed jumpers, disconnect power first as described below.
-
-#### First migration from 1.1.0 or 1.1.1
-
-These loaders skip the installer on eMMC boot. Replacing files on the card
-alone cannot change the onboard loader. These steps apply only to the
-Core62L-EVM V1.0 with a 2×20 J10 header and default eMMC boot. Check the
-carrier schematic first if the revision, header or pin 1 marking differs.
-
-1. Disconnect power. Count from the pins 1 and 2 end of J10. Place a jumper across
-   the 15th pair, **29–30**, to set BOOTMODE[9] high. Leave other jumpers in place.
-   Insert the new SDFLASH card and power up.
-2. Look for the new loader version, `Trying to boot from MMC2`,
-   `startup: boot medium SD card (mmc1)` and `SDFLASH card; starting the flasher`.
-   If the previous version and `MMC1` appear, check the boot selection.
-3. Wait for `done:` and `written to the eMMC`. Disconnect power before removing
-   the card and restoring the original jumpers. Power up again and check for
-   `startup: boot medium eMMC (mmc0)` and the new version.
-
-SDFLASH selects `conf-core` and reports `InHand Core62L (core only)`. After installation
-and card removal, `conf-evm` loads the full carrier tree and reports `InHand Core62L on Core62L-EVM`.
-Both use the [core board definition](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtsi).
-The RT profile disables CPU idle, so the associated PSCI parent domains are unavailable.
-Neither path should report `failed to get parent domain` or `rolling back child map`.
-
-By default the installer requires one exact `som.flasher=1` argument. If an older
-loader reports `installer boot required`, inspect the serial `Kernel command line`.
-Only for an approved migration that may erase eMMC, set `SDFLASH_LEGACY_PREFIX` for
-that build to the part before `.flasher=1` in the older flag. The signed initramfs
-carries the SHA-256 digest of that complete extra flag. Missing, duplicate, conflicting
-or unknown flags stop installation. **An older loader may erase eMMC as soon as the
-board boots with the card inserted, without a prompt.** Unset the variable after migration.
-
-For an RTC low-voltage report in the full OS, check `cat /sys/class/rtc/rtc0/hctosys`,
-`date -u` and `chronyc tracking`. Audit records exclude an invalid RTC or one older
-than the build. Check clock retention after network synchronization and a power cycle.
-Inspect the RTC backup supply if the low-voltage report persists.
-
-### Configure security and replace credentials
-
-Edit [security.toml](configs/security.toml) or point `POLICY` at a local copy.
-Configure SSH password authentication, password length and complexity, lockout,
-access auditing, anti-rollback and provisioning. The running system controls downgrade
-checks. Use `current` to refuse older firmware, `minimum` for an explicit floor or
-`none` to disable the version limit. Boot fallback remains available. Verify serial
-and public-key access before disabling SSH passwords. The signed system initramfs
-carries both policy and RAUC trust.
-
-For custom builds, set `KEYS` explicitly to an external directory containing the separate
-credentials below. Run `python3 -IB scripts/sdk-security.py check --keys "$KEYS"`.
-An invalid or missing explicit directory stops the build. Keep public TI keys out of
-custom trust stores. Use `init-test` for independent 30-day key rotation fixtures.
-To prepare a separate TI profile, use `python3 -IB scripts/sdk-security.py init-dev --keys "$KEYS"`.
-Add `--ta-public FILE` to keep the TA public key used by an existing BL32. This profile
-uses `fit/custMpk.key` and `fit/custMpk.crt` and has `TI-DEVELOPMENT` and `TEST-ONLY` markers.
-
-| Relative to KEYS | Purpose and requirements |
-| --- | --- |
-| `boot/custMpk.key`, `boot/custMpk.crt` | TI boot chain and SPL. RSA-4096, exponent 65537, matching PEM private key and X.509 certificate. |
-| `fit/core62l.key`, `fit/core62l.crt` | System and installer FIT. Use a separate pair with the same parameters. |
-| `optee/ta-public.pem` | Independent trusted application verification key for OP-TEE. OpenSSL public PEM, RSA-3072 or 4096, exponent 65537. BL32 only needs the public key. |
-| `ota/signer.key`, `ota/signer.crt`, `ota/keyring.pem` | RAUC key and signing certificate. The keyring contains public verification certificates in PEM format. |
-| `release/signer.txt`, `release/core62l.gpg` | Optional release signing fingerprint and public GPG keyring. Keep the release signing key on a separate signing host. |
-
-Use distinct keys, mode 0700 on the credential directory and 0600 or 0400 on signing
-keys. Local signing must work non-interactively. Never upload the key directory,
-factory records or the full output tree. First enrollment generates unique SSH host keys per board.
-Administrators manage their own authorized keys. The KEYS directory cannot replace
-TI-supplied firmware or a root of trust already fused into a device.
-
-For policy, filesystem or signing changes that leave compiled inputs unchanged,
-reuse OUT with a fresh build directory.
-
-```bash
-export BUILD_DIR="$HOME/core62l-images-02"
-export POLICY="$PWD/configs/security.toml"
-bash scripts/build-ab.sh images
-(cd "$BUILD_DIR/package/images" && sha256sum -c SHA256SUMS)
-```
-
-Use a new OUT for a changed TA public key, loader version, provisioning mode, kernel
-or layout. To switch the whole credential set, select new KEYS and OUT and run
-`check` before the full build. Stage the optional public release trust for review with
-`python3 -IB scripts/sdk-security.py export-release-trust --keys "$KEYS" --output "$HOME/core62l-public-01"`.
-Follow the existing [release procedure](RELEASING.md) for approval and signing.
-
-**Plan key transitions for deployed systems.** For RAUC, first ship an update signed
-by the current signer that trusts both certificate sets. Check new signatures and
-rollback before retiring old trust. Both slots share one loader. A regular update
-rejects a different FIT public key to protect fallback. A locked device requires
-the provisioned boot root. The shared loader is versioned independently. With the
-same boot key, an equal or older `LOADER_VERSION` skips loader replacement. Increment
-it for loader changes and test power-loss recovery separately.
-
-### Layout, first boot and Linux controls
-
-[layout.toml](layout/layout.toml) defines a loader, two 32 MiB boot and 384 MiB
-rootfs pairs, 32 MiB each for audit and persist, and the remaining space for
-userdata. The system initramfs sets up dm-verity and combines the signed policy,
-read-only system and writable user layer. A starts confirmed and B starts empty.
-#### First local login
-
-Use UART0 at 115200 8N1. After an approved SD installation, wait for the
-installer to report `done`, remove the card and boot from eMMC. On a fresh
-image without an account configuration file, enter `debian` at `login:`.
-Set and confirm a new password with at least 12 characters from three classes.
-There is no shared password. The first login prompt is a local setup program.
-A blank password, Ctrl+C or Ctrl+D returns to the prompt. SSH and regular
-sessions stay gated until setup completes. The board then restarts for normal
-login. Root stays locked.
-
-For boot timing, record power-on and the first interactive serial prompt with
-the same external clock. Measure setup and subsequent cold starts separately.
-The 20-second target needs board verification. Kernel timestamps omit the ROM
-and bootloader. The console keeps kernel messages and service status lines.
-PID 1 logs at notice level, so its informational messages are absent from the
-journal too. Serial login can start while network and optional devices initialize.
-An unconnected touch panel can miss both initial ID reads without a probe
-failure. A connected panel still needs an input test. The signed upstream
-regulatory database must load without a cfg80211 signature warning.
-
-NetworkManager uses DHCP on the primary port and
-`192.168.4.100/24` on the direct port. The following board checks are read-only.
-The SDK and Linux commands work independently of external management software.
-
-```bash
-sudo core62lctl status
-sudo core62lctl security
-sudo core62lctl audit
-sudo core62lctl efuse show
-nmcli device status
-mmcli -L
-bluetoothctl show
-```
-
-Check RTL8821CS SDIO Wi-Fi and UART Bluetooth, all three firmware files, and
-USB serial and PPP support for EC200M/S and EC200G. Test connectivity, pairing
-and cellular dialing on the actual hardware. Audit events go to the journal and
-`/audit/som.log`. The file rotates at 1 MiB with 16 files including the current log.
-Events cover boot, updates, trials, fallback, integrity failures and access.
-The audit collector omits sudo command arguments.
-
-For an authorized update test, `sudo core62lctl update /path/to/approved.raucb` writes
-to the device. Reboot separately after success. Inspect `rauc status`, version,
-running slot, health confirmation and audit events. A healthy active slot requires
-completed enrollment, working mounts and healthy dm-verity. After three unconfirmed
-trials, the next boot falls back to the previous available slot. This does not roll
-back shared loader files or user data.
-
-### Optional factory provisioning
-
-The default `[provision].enabled = false` leaves programming support out of U-Boot
-and starts with `EFUSE_REQ=0`. Provisioning requires separate authorization,
-a full factory-profile build, non-test credentials and an external `FACTORY_RECORD`.
-Use only reviewed TI data matching the boot signing key. The request travels with
-the firmware. After health confirmation, the system checks the active slot,
-device type and record digest before U-Boot performs its own checks. Locking is
-irreversible. There is no standalone programming step. Validate power, reset,
-device type and recovery on dedicated hardware first. Board boot, eMMC writes,
-power failure during OTA and factory locking remain unverified for this build.
+| Output or compiler directory already exists | Reuse the compiler. Choose a new `OUT` or `BUILD_DIR` for the build. |
+| Wrong compiler target | Check the full `CROSS_COMPILE` path, including the final hyphen. |
+| Development input is missing or rejected | Check network access or compare the cached files with the pinned digests. |
+| Kernel option is missing | Check the fragment and the option's dependencies in the generated `linux/.config`. |
+| Device tree, memory or module mismatch | Run a full build with a new `OUT`. |
+| Base archive is rejected | Compare the file name, size and digest with the matching lock file. |
+| Enabled unit list differs | Review the service change, then update `filesystem/debian/enabled-units.list`. |
+| SDFLASH card is ignored | Check the loader version and boot medium on the serial console, then see Section 5.5. |
