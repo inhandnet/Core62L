@@ -145,7 +145,9 @@ ring="--keyring=$KEYS/ota/keyring.pem"
 grep -Fxq "RAUC_MF_COMPATIBLE='Core62L'" "$w/info"
 grep -Fxq "RAUC_MF_VERSION='$VER'" "$w/info"
 grep -Fxq "RAUC_MF_FORMAT='verity'" "$w/info"
-"$rauc" extract "$ring" "$ota" "$w/ota"
+# The bundle was just built here. Skip the exclusive access check, which needs
+# the block device node of the build disk. Signature and content are checked.
+"$rauc" extract --trust-environment "$ring" "$ota" "$w/ota"
 cmp "$w/ota/boot.img" "$p/fitImage"
 cmp "$w/ota/rootfs.img" "$root/rootfs.img"
 if [[ -n ${LOADER_VERSION:-} ]]; then
