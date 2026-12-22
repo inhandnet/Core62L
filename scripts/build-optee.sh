@@ -14,10 +14,17 @@ jobs=${JOBS:-3}
 [[ ! -e $obj && ! -L $obj && ! -L $boot && ! -e $boot/bl32.bin && ! -L $boot/bl32.bin ]] ||
     { echo "Use a new OP-TEE output directory." >&2; exit 2; }
 
-# Only the known upstream development fixture may be used by the build tools.
-[[ -f $out/fixtures/default.pem && ! -L $out/fixtures/default.pem &&
-   $(git hash-object --no-filters "$out/fixtures/default.pem") == 35b96a1d8965a15bf0152ae2e858055d7c23bbe9 ]] ||
-    { echo "Missing or unexpected OP-TEE development fixture." >&2; exit 2; }
+# A/B builds provide an external public key only. Keep the original pinned
+# upstream fixture check for the independent SD development workflow.
+if [[ -n ${CORE62L_TA_PUBLIC:-} ]]; then
+    ta=$(realpath -e "$CORE62L_TA_PUBLIC")
+    openssl rsa -in "$ta" -pubin -pubout 2>/dev/null | cmp - "$ta"
+else
+    ta="$out/fixtures/default.pem"
+    [[ -f $ta && ! -L $ta &&
+       $(git hash-object --no-filters "$ta") == 35b96a1d8965a15bf0152ae2e858055d7c23bbe9 ]] ||
+        { echo "Missing or unexpected OP-TEE development fixture." >&2; exit 2; }
+fi
 
 mkdir -p "$obj" "$boot"
 env -i PATH="$PATH" HOME="$obj" LANG=C TZ=UTC PYTHONDONTWRITEBYTECODE=1 \
@@ -25,7 +32,7 @@ env -i PATH="$PATH" HOME="$obj" LANG=C TZ=UTC PYTHONDONTWRITEBYTECODE=1 \
     make -C "$src" -j"$jobs" O="$obj" ARCH=arm PLATFORM=k3-am62lx \
     CFG_CORE62L_DDR_SIZE=0x40000000 \
     CROSS_COMPILE64="$prefix" CFG_ARM64_core=y CFG_USER_TA_TARGETS=ta_arm64 CFG_TEE_CORE_LOG_LEVEL=1 \
-    TA_PUBLIC_KEY="$out/fixtures/default.pem" TA_SIGN_KEY="$out/fixtures/default.pem" \
+    TA_PUBLIC_KEY="$ta" TA_SIGN_KEY="$ta" \
     "$obj/core/tee-pager_v2.bin" "$obj/core/tee-pageable_v2.bin"
 
 test -s "$obj/core/tee-pager_v2.bin"

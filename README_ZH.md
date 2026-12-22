@@ -9,6 +9,9 @@ Core62L-EVM 开发底板组成。当前开发目标为 TI AM62L31、1 GiB DDR4 �
 本仓库维护板级源代码、构建与验证脚本、系统配置和发布流程。
 开发指南和产品资料由独立文档仓库维护。
 
+> **需要生成 SDFLASH、eMMC BURN 和 RAUC OTA 时，直接阅读[第 12 节](#ab)。**
+> 该流程使用外置密钥和独立的 A/B 布局，板测尚未完成。请勿将安装盘当作普通 SD 启动盘。
+
 <a id="contents"></a>
 
 ## 目录
@@ -24,6 +27,7 @@ Core62L-EVM 开发底板组成。当前开发目标为 TI AM62L31、1 GiB DDR4 �
 9. [SD 分区布局与写卡前核对](#partition)
 10. [首次启动与板级验证](#board)
 11. [本地检查、GitHub Actions 与正式发布](#ci)
+12. [Core62L-EVM 的 A/B 固件与安全配置](#ab)
 
 <a id="overview"></a>
 
@@ -78,7 +82,7 @@ git config --local commit.template .github/commit-template.txt
 建议在提交正文中使用模板里的双语摘要。PR 标题和每个提交都会在 CI 中检查。
 
 推荐使用独立的 Ubuntu 24.04 x86-64 环境。构建使用普通用户权限，
-仅主机依赖安装脚本需要 sudo。先审阅安装内容，检查可用磁盘空间，
+主机依赖安装和第 12 节的根文件系统组装需要 sudo。先审阅安装内容，检查可用磁盘空间，
 为工具链、内核对象、临时文件与镜像预留空间。单个未压缩开发镜像为 2 GiB。
 
 ```bash
@@ -441,3 +445,133 @@ CI 通过本身不能作为发布授权。
 
 另见[参与开发](CONTRIBUTING.md)、[安全问题反馈](SECURITY.md)、
 [TI 上游基线](VENDOR_BASELINE.md)和[第三方许可](THIRD-PARTY-NOTICES.md)。
+
+<a id="ab"></a>
+
+## 12. Core62L-EVM 的 A/B 固件与安全配置
+
+这条路线适用于 AM62L31、1 GiB DDR4、8 GB eMMC。第 3–10 节描述独立的 SD 开发系统。
+**SDFLASH 会清除并重写 eMMC 用户区**。它与旧 SD 启动盘用途不同。旧分区格式不能直接
+安装本节的 OTA。以下操作仅生成并检查普通文件，不需要连接开发板。
+
+### 从源码构建三类文件
+
+先按第 2 节安装主机依赖，按第 3 节准备工具链。还需要 Python 3.11+、OpenSSL、
+`erofs-utils`、`cryptsetup-bin`（含 `veritysetup`）、`gdisk`、`mtools`、`dosfstools`、
+`cpio`、`lz4`、`zstd`、`xz-utils`、`squashfs-tools` 和支持 verity 的主机 RAUC
+（验证版本 1.13，可用 `RAUC` 指定可执行文件）。组装 EROFS 时脚本通过 sudo 保留文件属主和权限。
+
+准备可信的 Debian 13 ARM64 基础归档。当前摘要在 [base.sha256](filesystem/debian/base.sha256)，
+仓库不包含该归档。构建前先离线核对归档来源和摘要。需要自制基础包时，
+可审阅 [软件包清单](filesystem/debian/packages.list) 和 [生成脚本](filesystem/debian/build.sh)，
+在有网络、已装 `mmdebstrap` 且已注册 AArch64 QEMU binfmt 的隔离主机上运行
+`sudo bash filesystem/debian/build.sh "$HOME/core62l-inputs/new-base.tar.zst"`。
+软件源会变化。独立检查新归档的账号、权限、固件、依赖和再分发许可，再明确更新本地摘要锁和 BASE。
+不要为解决摘要不匹配而跳过校验。
+
+从仓库根目录执行。示例创建独立的短期测试密钥，已有凭据时跳过 `init-test`。
+`KEYS` 必须在仓库和构建输出之外。新路径的父目录应已存在，路径中不要有空格。
+
+```bash
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
+export BASE="$HOME/core62l-inputs/base.tar.zst"
+export KEYS="$HOME/core62l-keys/dev-01"
+export OUT="$HOME/core62l-build-01"
+export VER=V1.1.0-dev1 JOBS=4
+unset BUILD_DIR FACTORY_RECORD POLICY
+python3 -IB scripts/sdk-security.py init-test --keys "$KEYS"
+python3 -IB scripts/sdk-security.py check --keys "$KEYS"
+bash scripts/build-ab.sh
+(cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
+```
+
+| 文件名中的标识 | 用途与检查点 |
+| --- | --- |
+| `BURN-*.img` | eMMC 用户区初始镜像，包含启动器、双份环境、A 槽 FIT 与带哈希树的 EROFS。初始 GPT 只有 loader，首次启动时由 U-Boot 展开。 |
+| `SDFLASH-*.img.xz` | SD 安装盘。仅在 ROM 从 SD 启动且识别到已签名安装器时执行。安装用 initramfs 校验底板、目标介质、容量及压缩载荷，校验回读结果后最后写盘头。 |
+| `Core62L-*.raucb` | RAUC verity 升级包，供同产品 A/B 系统使用。写非活动系统槽，独立判断是否需要更新共享启动器。 |
+
+`SHA256SUMS` 用于核对文件传输。完整流程还检查初始 GPT、双份环境 CRC、启动证书、
+SPL 与内核及安装器 FIT 签名、dm-verity、RAUC 签名及实际解包内容。安装盘内的 BURN
+和独立 BURN 必须逐字节一致，OTA 内的启动器、FIT 和根文件系统也必须与 BURN 一致。
+`PENDING-VALIDATION.txt` 表示仍待板测。示例版本号和测试密钥只用于本地验证，禁止用于量产或发布。
+
+### 调整策略与替换密钥
+
+编辑 [security.toml](configs/security.toml) 或通过 `POLICY` 指向本地副本。
+可调整 SSH 口令登录、密码长度与字符种类、失败锁定、访问审计、OTA 防降级和量产开关。
+防降级取当前运行固件的策略，`current` 禁止安装旧版，`minimum` 使用指定下限，
+`none` 关闭版本限制。试启失败回退仍然可用。关闭 SSH 口令前先确认串口及公钥登录可用。
+策略和 RAUC 信任库随系统 initramfs 一起签名。
+
+| KEYS 下的相对路径 | 用途和替换要求 |
+| --- | --- |
+| `boot/custMpk.key`、`boot/custMpk.crt` | TI 启动链和 SPL。RSA-4096，指数 65537，配对的 PEM 私钥与 X.509 证书。 |
+| `fit/core62l.key`、`fit/core62l.crt` | 系统及安装器 FIT。使用另一对相同规格的密钥与证书。 |
+| `optee/ta-public.pem` | OP-TEE 验证可信应用的独立公钥，OpenSSL 输出的 PEM，RSA-3072 或 4096，指数 65537。编译 BL32 只用公钥。 |
+| `ota/signer.key`、`ota/signer.crt`、`ota/keyring.pem` | RAUC 签名密钥及证书，信任库只放用于验证的 PEM 证书。 |
+| `release/signer.txt`、`release/core62l.gpg` | 可选的发布签名指纹及公开 GPG 密钥环。正式签名私钥留在独立签名环境。 |
+
+不同用途使用独立密钥。使用权限为 0700 的凭据目录，签名私钥设为 0600 或 0400。
+本地签名工具需能非交互读取私钥。不要上传凭据目录、工厂数据或整个输出树。
+测试目录含 `TEST-ONLY`，测试证书有效期 30 天。设备 SSH 主机密钥在首次登记时逐台生成，
+管理员公钥由管理员管理。TI 提供的固件与芯片已固化的信任根不随 KEYS 更换。
+
+仅调整策略、根文件系统或重新签包且编译输入未变时，可复用同一 OUT，换用新目录。
+
+```bash
+export BUILD_DIR="$HOME/core62l-images-02"
+export POLICY="$PWD/configs/security.toml"
+bash scripts/build-ab.sh images
+(cd "$BUILD_DIR/package/images" && sha256sum -c SHA256SUMS)
+```
+
+变更 OP-TEE 公钥、启动器版本、量产支持、内核或布局后，换新 OUT 完整构建。
+切换整套凭据时使用新 KEYS 和新 OUT，先运行 `check`。可用
+`python3 -IB scripts/sdk-security.py export-release-trust --keys "$KEYS" --output "$HOME/core62l-public-01"`
+导出供复核的发布公钥与指纹。发布审批和签发仍按 [发布流程](RELEASING.md) 进行。
+
+**存量设备换钥需要过渡方案。** RAUC 可先用旧证书签发同时信任新旧证书的过渡版本，
+验证新签名及回退后再移除旧信任。单份 loader 同时验证两个槽，常规 OTA 会拒绝
+FIT 公钥不一致的包。已锁定芯片不能通过修改文件更换启动根密钥。
+共享启动器按 `LOADER_VERSION` 单独比较，同密钥同版本或旧版跳过，
+升级启动器需提高该版本并另外验证断电恢复。
+
+### 系统布局、首启与 Linux 命令
+
+[layout.toml](layout/layout.toml) 定义 loader 和两套 32 MiB boot、384 MiB rootfs，
+审计与持久化分区各 32 MiB，余下空间给 userdata。系统 initramfs 校验 dm-verity，
+将签名策略与只读根文件系统叠加到可写用户层。出厂从已确认的 A 启动，B 留空。
+串口 115200 8N1 完成首次管理员登记并重启，root 保持锁定。主网口 DHCP，
+直连口静态地址 `192.168.4.100/24`，使用 NetworkManager。
+以下为板测时的只读命令，安全策略和升级均可通过 SDK 及 Linux 工具管理，无需额外管理程序。
+
+```bash
+sudo core62lctl status
+sudo core62lctl security
+sudo core62lctl audit
+sudo core62lctl efuse show
+nmcli device status
+mmcli -L
+bluetoothctl show
+```
+
+无线检查覆盖 RTL8821CS 的 SDIO Wi-Fi、UART 蓝牙和三份固件，以及 EC200M/S 和
+EC200G 的 USB 串口与 PPP 支持。驱动和工具齐备后，仍应实测联网、蓝牙配对和蜂窝拨号。
+审计日志位于 `/audit/som.log`，同时写入 journal，按 1 MiB 轮转，含当前文件保留 16 份。
+记录启动、升级、试启、回退、校验异常和访问事件，sudo 命令参数会被隐藏。
+
+经授权的升级测试用 `sudo core62lctl update /path/to/approved.raucb`，会写入设备。
+安装成功后需单独重启。核对 `rauc status`、版本、活动槽、健康确认及审计日志。
+只有登记完成、当前槽与活动槽相符、挂载正常且 dm-verity 健康才确认。
+连续三次试启未确认后，下一次启动回退至可用旧槽。共享启动器与用户数据不随槽回退。
+
+### 可选的工厂锁定
+
+默认 `[provision].enabled = false`，U-Boot 不编入烧写功能，`EFUSE_REQ=0`。
+工厂流程需要单独审批、全量编译的量产配置、非测试凭据和外置 `FACTORY_RECORD`。
+只接受经审核且与启动签名公钥匹配的 TI 数据。申请随固件交付，系统健康确认后核对
+活动槽、设备类型和记录摘要，U-Boot 再核验后才可能执行。锁定不可逆。
+没有独立的日常烧写命令。先在专用样板核对供电、复位、芯片类型及恢复路径。
+当前开发构建未验证实板启动、eMMC 擦写、OTA 断电恢复或工厂锁定。

@@ -1,0 +1,139 @@
+#!/bin/sh
+# efuse — lock the device to the key that signs its loader (doc/Design/security.md
+# C2.2): the ROM then boots only loaders signed with that key. Irreversible.
+# EFUSE.BIN, the unmodified TI keywriter-lite data, lies in the loader FAT of the
+# boot medium; the request EFUSE_REQ in bootctl. U-Boot burns at the next boot
+# of a confirmed slot after its own checks (not locked yet, the data holds the
+# key of the running loader, not the TI default key), then cold-resets.
+# A customer factory image or lock bundle installs both, with EFUSE_REQ=2: once
+# that firmware is confirmed, "efuse arm" (run by the slot confirmation at boot)
+# checks again, sets the request to 1 and reboots.
+# Usage: efuse show | cancel. Only the health service may arm a factory record.
+set -eu
+. /usr/lib/som-ota/lib.sh
+
+die() { echo "efuse: $*" >&2; exit 1; }
+usage() {
+	echo "usage: efuse show | cancel" >&2
+	exit 2
+}
+
+[ "$(id -u)" = 0 ] || die "must be run as root"
+case "${1:-}" in
+	show|cancel) ;;
+	*) [ "$(ota_setting PROVISION)" = 1 ] && [ "$(cmdline_arg som.bootdev)" = mmc0 ] ||
+		die "SDK policy does not allow provisioning on this device" ;;
+esac
+mkdir -p /run/som
+work="$(mktemp -d /run/som/efuse.XXXXXX)"
+trap 'umount "$work/mnt" 2>/dev/null || :; rm -rf --one-file-system "$work"' EXIT
+# also on signals (efuse show | head): a mount left behind would keep the
+# loader FAT read-only for a later loader update
+trap 'exit 1' HUP INT PIPE TERM
+device="$(cmdline_arg som.device_type)"
+fallback="$(cmdline_arg som.bootctl)"
+
+short() { printf '%.16s' "$1"; }
+
+# Loader FAT of the boot medium, read-only, at $work/mnt.
+mount_loader() {
+	mkdir -p "$work/mnt"
+	mount -t vfat -o ro "$(part loader)" "$work/mnt" || die "cannot mount the loader partition"
+}
+
+# The request may change only with a readable bootctl (not in a fallback boot).
+need_bootctl() {
+	[ -z "$fallback" ] || die "bootctl is being rebuilt (fallback boot): try again after a reboot"
+}
+
+cmd_show() {
+	local key note blob req logs result
+	case "$device" in
+	HS-SE) echo "Device:    HS-SE, locked" ;;
+	HS-FS) echo "Device:    HS-FS, not locked" ;;
+	*) echo "Device:    ${device:-unknown}" ;;
+	esac
+	mount_loader
+	if key="$(loader_key_hash "$work/mnt/tiboot3.bin")"; then
+		note=
+		[ "$key" != "$TI_DEFAULT_SMPKH" ] || note=" (TI default key: cannot be locked)"
+		echo "Loader:    signed with key $(short "$key")$note"
+	else
+		echo "Loader:    signing key unreadable"
+	fi
+	if [ ! -e "$work/mnt/EFUSE.BIN" ]; then
+		echo "EFUSE.BIN: none"
+	elif blob="$(efuse_check "$work/mnt/EFUSE.BIN" "$work/mnt/tiboot3.bin" 2>"$work/why")"; then
+		echo "EFUSE.BIN: key $(short "$blob"), matches the loader"
+	else
+		echo "EFUSE.BIN: unusable: $(head -n 1 "$work/why")"
+	fi
+	req="$(env_get EFUSE_REQ || :)"
+	case "$req" in
+	"" | 0) echo "Request:   none" ;;
+	1) echo "Request:   lock at the next boot (of a confirmed slot)" ;;
+	2) echo "Request:   lock once the installed firmware is confirmed" ;;
+	*) echo "Request:   invalid value $req" ;;
+	esac
+	# audit-boot records each U-Boot result once; rotated logs keep their mtime
+	logs="$(ls -1tr "$AUDIT_LOG"* 2>/dev/null || :)"
+	result=
+	[ -z "$logs" ] || result="$(grep -hs ' efuse action=result ' $logs < /dev/null |
+		tail -n 1 | sed -n 's/.* result=\([^ ]*\).*/\1/p')"
+	echo "Result:    ${result:-none} (last attempt by U-Boot)"
+}
+
+# Check the imported EFUSE.BIN against the running loader: prints its key, or
+# fails with the reason in $work/why.
+check_imported() {
+	mkdir -p "$work/mnt"
+	mount -t vfat -o ro "$(part loader)" "$work/mnt" 2>/dev/null ||
+		{ echo "cannot mount the loader partition" > "$work/why"; return 1; }
+	[ -e "$work/mnt/EFUSE.BIN" ] || { echo "no EFUSE.BIN: import it first" > "$work/why"; return 1; }
+	local expected
+	expected="$(ota_setting FACTORY_SHA256)"
+	[ -n "$expected" ] && [ "$(sha256sum "$work/mnt/EFUSE.BIN" | cut -d' ' -f1)" = "$expected" ] ||
+		{ echo "factory record does not match the signed firmware" > "$work/why"; return 1; }
+	efuse_check "$work/mnt/EFUSE.BIN" "$work/mnt/tiboot3.bin" 2>"$work/why"
+}
+
+cmd_cancel() {
+	need_bootctl
+	case "$(env_get EFUSE_REQ || :)" in
+	"" | 0) echo "efuse: no request"; return 0 ;;
+	esac
+	printf 'EFUSE_REQ=0\n' | env_write || die "cannot write bootctl"
+	audit_log efuse action=cancel source=command
+	echo "efuse: request withdrawn"
+}
+
+# Internal (mark-good): arm EFUSE_REQ=2 once this boot is confirmed.
+cmd_arm() {
+	local key slot
+	[ -z "$fallback" ] && [ "$(env_get EFUSE_REQ || :)" = 2 ] || return 0
+	slot="$(cmdline_arg rauc.slot)"
+	[ "$slot" = "$(env_get BOOT_ACTIVE)" ] && slot_confirmed "$slot" || return 1
+	[ -f /var/lib/core62l-enroll/ready ] && [ ! -s /run/som/degraded ] || return 1
+	if [ "$device" != HS-FS ]; then
+		printf 'EFUSE_REQ=0\n' | env_write
+		audit_log efuse action=refuse reason=device "device=$device"
+		return 0
+	fi
+	if ! key="$(check_imported)"; then
+		printf 'EFUSE_REQ=0\n' | env_write
+		audit_log efuse action=refuse reason=data "detail=\"$(head -n 1 "$work/why")\""
+		echo "efuse: lock request dropped: $(head -n 1 "$work/why")" >&2
+		return 0
+	fi
+	printf 'EFUSE_REQ=1\n' | env_write
+	audit_log efuse action=request source=firmware "key=$(short "$key")" "slot=$slot"
+	echo "<5>som: locking the device to key $(short "$key"): rebooting to burn the eFuses" > /dev/kmsg || :
+	systemctl --no-block reboot
+}
+
+case "${1:-}" in
+show) [ $# = 1 ] || usage; cmd_show ;;
+cancel) [ $# = 1 ] || usage; cmd_cancel ;;
+arm) [ $# = 1 ] || usage; cmd_arm ;;
+*) usage ;;
+esac

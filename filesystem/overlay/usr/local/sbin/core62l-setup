@@ -1,0 +1,12 @@
+#!/bin/bash
+# Access the loader only for first enrollment. No persistent writable mount.
+set -euo pipefail
+. /usr/lib/som-ota/lib.sh
+[[ ! -s /run/som/degraded && $(cmdline_arg som.bootdev) = mmc0 ]]
+mountpoint -q /userdata
+mountpoint -q /audit
+chmod 0700 /audit
+mount -t vfat -o nosuid,nodev,noexec,umask=0077 "$(part loader)" /boot/firmware
+trap 'umount /boot/firmware' EXIT
+audit_log enrollment action=start
+/usr/local/sbin/core62l-enroll

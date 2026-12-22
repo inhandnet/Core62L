@@ -1,0 +1,17 @@
+[Unit]
+Description=access audit records (logins, account locks, sudo, su)
+After=systemd-journald.service som-audit-boot.service
+RequiresMountsFor=/audit
+
+[Service]
+ExecStart=/usr/lib/som-ota/audit-access
+Restart=on-failure
+RestartSec=5
+Nice=10
+# Reads the journal and writes /audit; nothing else.
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

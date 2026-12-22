@@ -1,0 +1,11 @@
+[Unit]
+Description=confirm the running slot
+Requires=som-ota-config.service
+After=multi-user.target som-ota-config.service som-audit-boot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/som-ota/mark-good
+
+[Install]
+WantedBy=multi-user.target

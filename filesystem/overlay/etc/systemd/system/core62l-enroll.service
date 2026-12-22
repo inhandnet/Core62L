@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Enroll the first local administrator
+DefaultDependencies=no
+Requires=sysinit.target local-fs.target systemd-random-seed.service
+After=sysinit.target local-fs.target systemd-random-seed.service
+RequiresMountsFor=/etc /home /var/lib
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+UMask=0077
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+TTYReset=yes
+TTYVHangup=yes
+ExecStart=/usr/local/sbin/core62l-setup

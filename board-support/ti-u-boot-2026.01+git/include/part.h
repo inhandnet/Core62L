@@ -614,6 +614,17 @@ int gpt_verify_headers(struct blk_desc *desc, gpt_header *gpt_head,
 int gpt_repair_headers(struct blk_desc *desc);
 
 /**
+ * is_gpt_valid() - Read and validate one GPT header and its entries
+ * @desc: Block device
+ * @lba: Header location (1 or the final LBA)
+ * @pgpt_head: Block-sized, DMA-aligned header buffer
+ * @pgpt_pte: Allocated entries; caller frees only when return value is 1
+ * Return: 1 if valid, 0 if invalid, 2 for a ChromeOS ignored header
+ */
+int is_gpt_valid(struct blk_desc *desc, u64 lba, gpt_header *pgpt_head,
+		 gpt_entry **pgpt_pte);
+
+/**
  * gpt_verify_partitions() - Function to check if partitions' name, start and
  *                           size correspond to '$partitions' env variable
  *

@@ -1,0 +1,35 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+. /usr/lib/som-ota/lib.sh
+case "${1:-}" in
+    status)
+        cat /run/som/lower/etc/core62l-release
+        printf 'Running slot %s\n' "$(cmdline_arg rauc.slot)"
+        [ ! -s /run/som/degraded ] || cat /run/som/degraded
+        [ ! -s /run/som/ota-reject ] || cat /run/som/ota-reject
+        exec rauc status ;;
+    security)
+        cat /run/som/layers/security/etc/core62l-security.toml
+        exec openssl x509 -noout -fingerprint -sha256 -in /run/som/layers/security/etc/rauc/keyring.pem ;;
+    update)
+        [ "$#" = 2 ] && [ -f "$2" ] || exit 2
+        file=$(realpath -e "$2")
+        if rauc install "$file"; then
+            audit_log ota-install result=success
+        else
+            audit_log ota-install result=failed
+            exit 1
+        fi ;;
+    audit)
+        if mountpoint -q /audit && [ -f /audit/som.log ]; then
+            exec tail -n 100 /audit/som.log
+        fi
+        exec journalctl -t som-audit -n 100 --no-pager ;;
+    efuse)
+        [ "$#" = 2 ] && [ "$2" = show ] || exit 2
+        exec /usr/sbin/efuse show ;;
+    *) echo "usage: core62lctl status | security | audit | update BUNDLE | efuse show" >&2; exit 2 ;;
+esac

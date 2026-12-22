@@ -1,0 +1,44 @@
+[product]
+name = "Core62L"
+board = "core62l"
+soc = "AM62L"
+carriers = ["evm"]
+[image]
+fit_description_prefix = "Core62L "
+uboot_localversion = "-core62l-"
+flasher_config = "conf-core"
+ota_compatible = "Core62L"
+loader_files = ["tiboot3.bin", "tispl.bin", "u-boot.img"]
+env_size = 0x2000
+disk_guid = "636f7265-3632-4c31-8000-000000000000"
+partition_uuid_prefix = "636f7265-3632-4c31-8000"
+bootctl_writable = "BOOT_ACTIVE:sw,BOOT_A_BOOTABLE:dw,BOOT_A_SUCCESSFUL:dw,BOOT_A_TRIES:dw,BOOT_B_BOOTABLE:dw,BOOT_B_SUCCESSFUL:dw,BOOT_B_TRIES:dw,EFUSE_REQ:dw,EFUSE_RESULT:sw"
+[partitions]
+loader   = [1,   15, "ESP"]
+boot_a   = [16,  32, "BOOT"]
+rootfs_a = [48,  384, "ROOTFS"]
+boot_b   = [432, 32, "BOOT"]
+rootfs_b = [464, 384, "ROOTFS"]
+audit    = [848, 32, "LINUX"]
+persist  = [880, 32, "LINUX"]
+userdata = [912, 0,  "LINUX"]
+[guid]
+ESP   = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+LINUX = "0fc63daf-8483-4772-8e79-3d69d8477de4"
+BOOT  = "53765b56-1ea8-4020-b4cd-cfc6b1d3be30"
+ROOTFS = "5e9e8a52-7671-48d4-818d-8b0077bfb83b"
+[raw]
+bootctl_offset = 0x40000
+bootctl_offset_redund = 0x60000
+devcred_offset = 0x80000
+devcred_size = 0x40000
+[factory]
+BOOT_ACTIVE = "A"
+BOOT_A_BOOTABLE = "1"
+BOOT_A_SUCCESSFUL = "1"
+BOOT_A_TRIES = "0"
+BOOT_B_BOOTABLE = "0"
+BOOT_B_SUCCESSFUL = "0"
+BOOT_B_TRIES = "0"
+EFUSE_REQ = "0"
+EFUSE_RESULT = ""

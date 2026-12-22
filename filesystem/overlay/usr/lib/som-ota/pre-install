@@ -1,0 +1,130 @@
+#!/bin/sh
+# RAUC pre-install handler: decide what to do with the loader image of the
+# bundle (framework 4.5) before any slot is written. Decision table:
+#   HS-SE and a different signing key  -> reject the whole bundle
+#   same key, newer LOADER_VERSION     -> update
+#   same key, same or older version    -> skip (the system is still installed)
+#   HS-FS and a different signing key  -> update (switch of signing chain)
+# The decision is left in /run/som/loader.decision for loader-install; the
+# bundle version in /run/som/ota.version for the backend (set-primary).
+set -eu
+. /usr/lib/som-ota/lib.sh
+
+decision=/run/som/loader.decision
+efuse=/run/som/efuse.decision
+refused=/run/som/ota-reject
+mkdir -p /run/som
+rm -f "$decision" "$efuse" "$refused"
+
+# A refused bundle. rauc install only says "Pre-install handler error", so the
+# reason goes where people look: RAUC's log ("<< error": recorded as "Error:"),
+# /run/som/ota-reject (core62lctl status) and the audit log.
+reject() {	# <reason> <audit event and fields...>
+	local why="$1"
+	shift
+	echo "<< error $why"
+	printf 'TIME=%s\nVERSION=%s\nREASON=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${version:-unknown}" "$why" > "$refused"
+	audit_log "$@"
+	exit 1
+}
+
+# The pre-install environment has no RAUC_MF_*: read the version from the
+# verified manifest of the mounted bundle.
+bundle="${RAUC_BUNDLE_MOUNT_POINT:?}"
+version="$(awk '/^\[/ { s = $0; next } s == "[update]" && /^version=/ { sub(/^version=/, ""); print; exit }' \
+	"$bundle/manifest.raucm")"
+[ -n "$(version_key "$version")" ] || reject "bad version" ota-reject reason=version
+[ ! -s /run/som/degraded ] || reject "degraded" ota-reject reason=degraded
+compatible="$(sed -n 's/^compatible=//p' "$bundle/manifest.raucm")"
+[ "$compatible" = Core62L ] && [ "$(ota_setting OTA_COMPATIBLE)" = Core62L ] ||
+	reject "incompatible product" ota-reject reason=compatible
+printf '%s\n' "${version:-unknown}" > /run/som/ota.version
+audit_log ota-start "version=${version:-unknown}" "current=$(system_version)"
+
+# Anti-rollback (security.md C4.2): the policy of the running system's security
+# layer decides, not that of the bundle; signed old bundles are refused too.
+# (Falling back after a failed trial boot is not an installation.)
+policy="$(ota_setting OTA_ROLLBACK)"
+case "$policy" in
+none) floor= ;;
+minimum) floor="$(ota_setting OTA_MIN_VERSION)" ; [ -n "$floor" ] || floor=invalid ;;
+current) floor="$(system_version)" ; [ -n "$floor" ] || floor=invalid ;;
+*) floor="(invalid policy)" ;;
+esac
+if [ -n "$floor" ]; then
+	if [ -z "$(version_key "$floor")" ]; then
+		reject "anti-rollback: invalid setting (OTA_ROLLBACK=$policy, floor '$floor'): bundle rejected" \
+			ota-reject reason=rollback-setting "policy=$policy" "floor=$floor" "version=${version:-unknown}"
+	fi
+	if version_older "${version:-}" "$floor"; then
+		reject "anti-rollback ($policy): bundle ${version:-unknown} is older than $floor: rejected" \
+			ota-reject reason=rollback "policy=$policy" "floor=$floor" "version=${version:-unknown}"
+	fi
+fi
+
+# RAUC_IMAGE_*_<n> are numbered by slot and set only for target slots; the
+# names are still relative to the bundle at this stage.
+tarball=
+for i in ${RAUC_TARGET_SLOTS:-}; do
+	eval "class=\${RAUC_IMAGE_CLASS_$i:-}"
+	if [ "$class" = loader ]; then
+		eval "tarball=\${RAUC_IMAGE_NAME_$i:-}"
+	fi
+done
+[ -n "$tarball" ] || exit 0
+case "$tarball" in /*) ;; *) tarball="$bundle/$tarball" ;; esac
+
+work="$(mktemp -d /run/som/loader.XXXXXX)"
+mnt="$work/current"
+trap 'umount "$mnt" 2>/dev/null || true; rm -rf "$work"' EXIT
+# --no-same-owner: root extracting keeps the archive's owners by default (uid 1000 is edge)
+tar -C "$work" --no-same-owner -xf "$tarball" tiboot3.bin LOADER_VERSION FIT_SHA256
+# One shared U-Boot verifies both slots. Preserve the rollback slot.
+cmp -s "$work/FIT_SHA256" "$SECURITY_LAYER/etc/som/fit.sha256" ||
+    reject "FIT key transition requires a migration plan" ota-reject reason=fit-trust
+mkdir "$mnt"
+mount -t vfat -o ro "$(part loader)" "$mnt"
+
+pubkey() {
+    local key
+    key="$(openssl x509 -inform DER -in "$1" -pubkey -noout)" && [ -n "$key" ] || return 1
+    printf '%s\n' "$key" | sha256sum | cut -d' ' -f1
+}
+new_key="$(pubkey "$work/tiboot3.bin")" || reject "invalid new loader" ota-reject reason=loader
+cur_key="$(pubkey "$mnt/tiboot3.bin")" || reject "invalid current loader" ota-reject reason=loader
+new_ver="$(cat "$work/LOADER_VERSION")"
+cur_ver="$(tr -d '\0' < /proc/device-tree/chosen/u-boot,version | sed 's/.*-//')"
+dev_type="$(cmdline_arg som.device_type)"
+
+if [ "$new_key" != "$cur_key" ]; then
+	if [ "$dev_type" != HS-FS ]; then
+		reject "loader signed with a different key on a $dev_type device: bundle rejected" \
+			loader decision=reject reason=key "device=$dev_type" "bundle=$new_ver"
+	fi
+	echo update > "$decision"
+elif [ "$new_ver" != "$cur_ver" ] &&
+     [ "$(printf '%s\n%s\n' "$cur_ver" "$new_ver" | sort -V | tail -n 1)" = "$new_ver" ]; then
+	echo update > "$decision"
+else
+	echo skip > "$decision"
+fi
+echo "loader: $(cat "$decision") (current $cur_ver, bundle $new_ver, $dev_type)"
+audit_log loader "decision=$(cat "$decision")" "current=$cur_ver" "bundle=$new_ver" "device=$dev_type"
+
+# Lock bundle (security.md C2.2): EFUSE.BIN in the loader image. Checked now,
+# before any slot is written, against the tiboot3.bin of the bundle, which is
+# the one in place after every accepted installation (same key when skipped).
+tar -tf "$tarball" | grep -qx EFUSE.BIN || exit 0
+[ "$(ota_setting PROVISION)" = 1 ] || reject "provisioning disabled" ota-reject reason=provision
+if [ "$dev_type" != HS-FS ]; then
+	echo "lock: the device is $dev_type already; EFUSE.BIN of the bundle ignored"
+	audit_log efuse action=ignore source=ota "device=$dev_type"
+	exit 0
+fi
+tar -C "$work" --no-same-owner -xf "$tarball" EFUSE.BIN
+if ! key="$(efuse_check "$work/EFUSE.BIN" "$work/tiboot3.bin" 2>"$work/why")"; then
+	reject "lock: $(head -n 1 "$work/why"): bundle rejected" \
+		ota-reject reason=efuse "detail=\"$(head -n 1 "$work/why")\"" "version=${version:-unknown}"
+fi
+echo import > "$efuse"
+echo "lock: EFUSE.BIN for key $(printf '%.16s' "$key") is written with the loader and armed once the new system is confirmed"

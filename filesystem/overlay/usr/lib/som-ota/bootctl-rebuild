@@ -1,0 +1,19 @@
+#!/bin/sh
+# U-Boot booted read-only because bootctl was unreadable (som.bootctl=fallback,
+# framework 4.2 invariant 4): rebuild it with the running slot confirmed, the
+# other slot not bootable and no pending requests.
+set -eu
+. /usr/lib/som-ota/lib.sh
+
+[ "$(cmdline_arg som.bootctl)" = fallback ] || exit 0
+s="$(cmdline_arg rauc.slot)"
+o="$(other_slot "$s")"
+state="$(printf 'BOOT_ACTIVE=%s\nBOOT_%s_BOOTABLE=1\nBOOT_%s_SUCCESSFUL=1\nBOOT_%s_TRIES=0\nBOOT_%s_BOOTABLE=0\nBOOT_%s_SUCCESSFUL=0\nBOOT_%s_TRIES=0\nEFUSE_REQ=0\nEFUSE_RESULT=\n' \
+	"$s" "$s" "$s" "$s" "$o" "$o" "$o")"
+# libubootenv refuses to write without a readable copy unless given a default
+# (-f). Only here: normal backend writes must fail rather than reset the state.
+# Two writes so that both redundant copies become valid.
+for copy in 1 2; do
+	echo "$state" | fw_setenv -c "$FW_CFG" -f /usr/lib/som-ota/bootctl-default.env -s -
+done
+echo "bootctl rebuilt: slot $s confirmed, slot $o not bootable"

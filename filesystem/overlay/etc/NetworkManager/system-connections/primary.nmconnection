@@ -1,0 +1,9 @@
+[connection]
+id=Core62L primary
+type=ethernet
+[match]
+interface-name=eth0;end0;
+[ipv4]
+method=auto
+[ipv6]
+method=auto

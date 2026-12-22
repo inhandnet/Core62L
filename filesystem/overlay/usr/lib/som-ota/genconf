@@ -1,0 +1,67 @@
+#!/bin/sh
+# Generate the boot-medium specific configuration (framework 4.1/4.4):
+#   /run/som/fw_env.config  bootctl copies at fixed offsets before loader
+#   /run/rauc/system.conf       slots of this medium only, never the other one
+# The OTA certificates (keyring) and the compatible come from the security
+# layer (security.md C4.3), read from its read-only mount: the writable layer
+# cannot replace them, and an OTA that brings a new security layer applies
+# its certificates even if /etc/rauc was changed at runtime. Without them RAUC
+# gets no configuration, so a trial slot is never confirmed and U-Boot returns
+# to the previous slot.
+set -eu
+. /usr/lib/som-ota/lib.sh
+
+mkdir -p /run/som /run/rauc
+disk="/dev/$(boot_disk)"
+printf '%s %s 0x2000\n%s %s 0x2000\n' \
+	"$disk" "$BOOTCTL_OFFSET" "$disk" "$BOOTCTL_OFFSET_REDUND" > "$FW_CFG"
+
+SEC=/run/som/layers/security
+keyring="$SEC/etc/rauc/keyring.pem"
+compatible="$(sed -n 's/^OTA_COMPATIBLE=//p' "$SEC/etc/som/ota.conf" 2>/dev/null | tail -n 1 | tr -d '"')"
+if [ "$compatible" != Core62L ] || ! openssl x509 -in "$keyring" -noout 2>/dev/null; then
+	rm -f /run/rauc/system.conf
+	echo "genconf: the security layer has no OTA certificate or OTA_COMPATIBLE" >&2
+	exit 1
+fi
+
+cat > /run/rauc/system.conf.new <<EOF
+[system]
+compatible=$compatible
+bootloader=custom
+bundle-formats=verity
+data-directory=/userdata/.rauc
+
+[keyring]
+path=$keyring
+check-purpose=any
+
+[handlers]
+bootloader-custom-backend=/usr/lib/som-ota/backend
+pre-install=/usr/lib/som-ota/pre-install
+
+[slot.rootfs.0]
+device=$(part rootfs_a)
+type=raw
+bootname=A
+
+[slot.boot.0]
+device=$(part boot_a)
+type=raw
+parent=rootfs.0
+
+[slot.rootfs.1]
+device=$(part rootfs_b)
+type=raw
+bootname=B
+
+[slot.boot.1]
+device=$(part boot_b)
+type=raw
+parent=rootfs.1
+
+[slot.loader.0]
+device=$(part loader)
+type=vfat
+EOF
+mv /run/rauc/system.conf.new /run/rauc/system.conf
