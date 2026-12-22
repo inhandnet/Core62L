@@ -91,23 +91,27 @@ int core62l_read_identity(void)
 	struct mmc *mmc = find_mmc_device(0);
 	struct blk_desc *desc;
 	int original, part;
+	bool readable = false;
 	u8 *buf;
 
 	memset(&identity, 0, sizeof(identity));
 	if (!mmc || mmc_init(mmc) || IS_SD(mmc))
-		goto unavailable;
+		goto read_error;
 	desc = mmc_get_blk_desc(mmc);
 	if (!desc || !desc->bdev || desc->blksz != SECTOR_BYTES)
-		goto unavailable;
+		goto read_error;
 	buf = malloc_cache_aligned(RECORD_BYTES);
 	if (!buf)
-		goto unavailable;
+		goto read_error;
 
 	original = desc->hwpart;
 	for (part = 1; part <= 2; part++) {
 		if (blk_select_hwpart(desc->bdev, part) || desc->hwpart != part)
 			continue;
-		if (blk_dread(desc, 0, count, buf) == count && decode_record(buf))
+		if (blk_dread(desc, 0, count, buf) != count)
+			continue;
+		readable = true;
+		if (decode_record(buf))
 			break;
 	}
 	free(buf);
@@ -116,11 +120,12 @@ int core62l_read_identity(void)
 		puts("Error: cannot restore the eMMC partition\n");
 		return -EIO;
 	}
-	if (identity.serial[0])
+	/* Unprovisioned modules have no usable record. Leave the DT intact. */
+	if (readable)
 		return 0;
 
-unavailable:
-	puts("Warning: module identity unavailable\n");
+read_error:
+	puts("Warning: cannot read eMMC module records\n");
 	return 0;
 }
 

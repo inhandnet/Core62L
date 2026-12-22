@@ -42,4 +42,4 @@ def exercise(directory, tree=None, sanitize=False):
 class Identity(unittest.TestCase):
     def test_record_and_fdt(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(exercise(Path(d)), "PASS 45 identity cases\n")
+            self.assertEqual(exercise(Path(d)), "PASS 48 identity cases\n")

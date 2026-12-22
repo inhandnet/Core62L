@@ -392,8 +392,9 @@ SD 卡。通过 115200 8N1 串口完成登记，默认用户名为 `debian`，�
 
 主 U-Boot 从 eMMC 的 boot0、boot1 顺序选取第一份完整有效的记录，
 将序列号和两个网口地址通过设备树传给 Linux，并恢复之前的硬件分区。
-恢复失败会停止启动，无有效记录时仅警告并跳过身份更新。板级代码
-不写入身份，也不将身份保存到环境变量。获准测试后在本地与生产记录
+恢复失败会停止启动。记录可读但没有有效身份时，保留设备树原值并安静跳过。
+两份记录均无法读取时仍会给出诊断。U-Boot 关闭网络初始化，Linux 在 EVM 上初始化两个网口。
+板级代码不写入身份，也不将身份保存到环境变量。获准测试后在本地与生产记录
 逐项核对，报告中只记录通过与否，不公开原始身份和地址。
 
 ### 获准板测后的核对
@@ -482,7 +483,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev5 JOBS=4
+export VER=V1.1.0-dev6 JOBS=4
 unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)

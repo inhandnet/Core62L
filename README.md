@@ -428,8 +428,11 @@ external reset interval or guarantee operation during suspend.
 Main U-Boot reads the serial number and two Ethernet addresses from eMMC.
 It uses the first complete, valid record in boot0 or boot1 and returns to the
 previous hardware partition. An error restoring the partition stops startup.
-If neither record is usable, U-Boot warns and skips the identity update.
-Linux receives the serial number and addresses through the device tree.
+If the records are readable but neither is usable, U-Boot leaves the device
+tree unchanged without a warning. U-Boot prints a warning if it cannot read
+either copy. U-Boot networking is disabled.
+Linux receives valid serial numbers and Ethernet addresses through the device tree
+and initializes both ports on the EVM.
 The board code does not provision devices or save identity data to the
 environment. Keep serial numbers, addresses and raw records out of reports.
 
@@ -530,7 +533,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev5 JOBS=4
+export VER=V1.1.0-dev6 JOBS=4
 unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)

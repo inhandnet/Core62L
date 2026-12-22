@@ -44,7 +44,7 @@ static int blk_dread(struct blk_desc *dev, int start, int blocks, void *buf)
 	assert(dev == &desc && (p == 1 || p == 2) && start == 0 && blocks == 16);
 	reads = reads * 10 + p;
 	memcpy(buf, records[p - 1], 8192);
-	return p == short_read ? 15 : 16;
+	return (short_read == 3 || p == short_read) ? 15 : 16;
 }
 static uint32_t get_unaligned_le32(const u8 *p)
 {
@@ -67,9 +67,13 @@ static int is_valid_ethaddr(const u8 *p)
 }
 static int notice(const char *s)
 {
-	assert(!strcmp(s, "Warning: module identity unavailable\n") ||
-	       !strcmp(s, "Error: cannot restore the eMMC partition\n"));
-	notices++;
+	assert(!notices);
+	if (!strcmp(s, "Warning: cannot read eMMC module records\n"))
+		notices = 1;
+	else {
+		assert(!strcmp(s, "Error: cannot restore the eMMC partition\n"));
+		notices = 2;
+	}
 	return 0;
 }
 #define puts notice
@@ -118,7 +122,9 @@ static void check(const char *sn, int expected_reads, int expected_switches, int
 	assert(core62l_read_identity() == err);
 	assert(!memcmp(snapshot, records, sizeof(records)));
 	assert(reads == expected_reads && selections == expected_switches);
-	assert(notices == !sn && (err || desc.hwpart == original));
+	assert(err || desc.hwpart == original);
+	/* A readable but unprovisioned module is normal. */
+	assert(notices == (err ? 2 : (!expected_reads || short_read == 3)));
 	assert(!core62l_fixup_identity(tree));
 	if (!sn) {
 		assert(!memcmp(before, tree, sizeof(tree)));
@@ -179,6 +185,9 @@ int main(int argc, char **argv)
 	reset(); fail_alloc=1; check(NULL,0,0,0);
 	reset(); desc.blksz=4096; check(NULL,0,0,0);
 	reset(); desc.bdev=NULL; check(NULL,0,0,0);
+	reset(); memset(records, 0, sizeof(records)); check(NULL,12,120,0);
+	reset(); memset(records, 0xff, sizeof(records)); check(NULL,12,120,0);
+	reset(); short_read=3; check(NULL,12,120,0);
 	reset(); records[0][0]^=1; reject();
 	reset(); record(0,NULL,pair,NULL); reject();
 	reset(); record(0,"",pair,NULL); reject();
