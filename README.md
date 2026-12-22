@@ -96,7 +96,7 @@ The build entry points are in `scripts/`. This SDK has no top-level Makefile.
 | Firmware | `V1.0.0` | File name, `/etc/core62l-release` or `sudo core62lctl status` |
 | U-Boot | `2026.01-core62l-1.0.0` | First lines on the serial console |
 
-`VER` sets the firmware version. `LOADER_VERSION` sets the U-Boot suffix and defaults to `1.0.0`. Local builds with the public TI development keys use a `-devN` suffix, for example `V1.0.0-dev1`.
+`VER` sets the firmware version. `LOADER_VERSION` sets the U-Boot suffix and defaults to `1.0.0`. Local test builds can add a `-devN` suffix, for example `V1.0.0-dev1`.
 
 ---
 
@@ -289,9 +289,9 @@ bash scripts/check-components.sh "$OUT"
 
 ### 5.1 Build the Firmware
 
-Without `KEYS`, a `-devN` build uses the public TI `custMpk` development key for the boot chain, the FIT images and RAUC. OP-TEE trusted applications use a separate key. The profile is stored in `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`.
+The SDK is signed with the public TI `custMpk` development key by default. Without `KEYS`, the build uses it for the boot chain, the FIT images and RAUC. OP-TEE trusted applications use a separate key. The profile is stored in `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`.
 
-> **Security note:** The TI development private key is public and cannot prove who built the firmware. Use it only on isolated development boards, never for production, releases or eFuse programming.
+> **Security note:** The TI development private key is public and cannot prove who built the firmware. Use the default images for evaluation and development. Before shipping a product, set your own keys as described in [Section 9.2](#92-signing-keys). Never use the TI key for production or eFuse programming.
 
 Use a new `OUT` for every full build:
 
@@ -301,7 +301,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
 export OUT="$HOME/core62l-build-01"
-export VER=V1.0.0-dev1 JOBS=4
+export VER=V1.0.0 JOBS=4
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
 ```

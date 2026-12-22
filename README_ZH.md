@@ -96,7 +96,7 @@ Core62L/
 | 固件 | `V1.0.0` | 文件名、`/etc/core62l-release` 或 `sudo core62lctl status` |
 | U-Boot | `2026.01-core62l-1.0.0` | 串口最先输出的几行 |
 
-`VER` 设置固件版本。`LOADER_VERSION` 设置 U-Boot 版本后缀，默认为 `1.0.0`。使用 TI 公开开发密钥的本地构建带 `-devN` 后缀，例如 `V1.0.0-dev1`。
+`VER` 设置固件版本。`LOADER_VERSION` 设置 U-Boot 版本后缀，默认为 `1.0.0`。本地测试构建可加 `-devN` 后缀，例如 `V1.0.0-dev1`。
 
 ---
 
@@ -289,9 +289,9 @@ bash scripts/check-components.sh "$OUT"
 
 ### 5.1 构建固件
 
-未设置 `KEYS` 时，`-devN` 构建使用 TI 公开的 `custMpk` 开发密钥为启动链、FIT 镜像和 RAUC 签名。OP-TEE 可信应用使用独立密钥。开发密钥目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`。
+SDK 默认使用 TI 公开的 `custMpk` 开发密钥签名。未设置 `KEYS` 时，启动链、FIT 镜像和 RAUC 都使用该密钥。OP-TEE 可信应用使用独立密钥。开发密钥目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`。
 
-> **安全说明：** TI 开发私钥是公开的，无法证明固件由谁构建。仅限隔离的开发板使用，禁止用于生产、发布或烧写 eFuse。
+> **安全说明：** TI 开发私钥是公开的，无法证明固件由谁构建。默认镜像用于评估和开发。产品出货前，请按[第 9.2 节](#92-签名密钥)换成自己的密钥。禁止将 TI 密钥用于生产或烧写 eFuse。
 
 每次完整构建都使用新的 `OUT`：
 
@@ -301,7 +301,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
 export OUT="$HOME/core62l-build-01"
-export VER=V1.0.0-dev1 JOBS=4
+export VER=V1.0.0 JOBS=4
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
 ```

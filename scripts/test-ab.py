@@ -106,17 +106,31 @@ int main(int argc, char **argv)
 
 
 class SigningProfiles(unittest.TestCase):
-    def test_default_requires_development_version(self):
+    def test_default_ti_key_limits(self):
         with tempfile.TemporaryDirectory() as folder:
             d=Path(folder)
             env={"PATH":"/usr/bin:/bin","BASE":str(R/"README.md"),"OUT":str(d/"obj"),
                  "XDG_CACHE_HOME":str(d/"cache"),"VER":"V1.0.0"}
-            for change in ({},{"VER":"V1.0.0-dev2","FACTORY_RECORD":str(d/"missing")}):
+            for change in ({"VER":"V1.0.0-rc1"},{"FACTORY_RECORD":str(d/"missing")},
+                           {"VER":"V1.0.0-dev2","FACTORY_RECORD":str(d/"missing")}):
                 result=sp.run(["bash",R/"scripts/build-ab.sh"],env={**env,**change},
                               capture_output=True,text=True)
                 self.assertEqual(result.returncode,2)
                 self.assertIn("Set external KEYS",result.stderr)
                 self.assertFalse((d/"cache").exists())
+
+    def test_sdk_version_uses_ti_key(self):
+        # A present but unusable default directory proves the version was accepted
+        # and the TI profile selected, without generating keys.
+        with tempfile.TemporaryDirectory() as folder:
+            d=Path(folder)
+            (d/"cache/core62l/ti-dev").mkdir(parents=True)
+            for version in ("V1.0.0","V1.0.0-dev1"):
+                result=sp.run(["bash",R/"scripts/build-ab.sh"],capture_output=True,text=True,
+                              env={"PATH":"/usr/bin:/bin","BASE":str(R/"README.md"),"OUT":str(d/"obj"),
+                                   "XDG_CACHE_HOME":str(d/"cache"),"VER":version})
+                self.assertEqual(result.returncode,1)
+                self.assertIn("Invalid default development directory",result.stderr)
 
     def test_ti_marker_cannot_enable_provisioning(self):
         sdk=runpy.run_path(str(R/"scripts/sdk-security.py"))
