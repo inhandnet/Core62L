@@ -7,7 +7,7 @@ set -euo pipefail
 assets=$(realpath -e "$1")
 inputs=$(realpath -e "$2")
 cd "$(dirname "$0")/.."
-[[ -f release/signer.txt && -s release/core62l.gpg ]] ||
+[[ -f release/signer.txt && -s release/som.gpg ]] ||
     { echo 'Missing reviewed public trust anchor' >&2; exit 2; }
 fingerprint=$(<release/signer.txt)
 [[ $fingerprint =~ ^[A-F0-9]{40}$ ]]

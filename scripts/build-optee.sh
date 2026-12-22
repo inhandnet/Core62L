@@ -16,8 +16,8 @@ jobs=${JOBS:-3}
 
 # A/B builds provide an external public key only. Keep the original pinned
 # upstream fixture check for the independent SD development workflow.
-if [[ -n ${CORE62L_TA_PUBLIC:-} ]]; then
-    ta=$(realpath -e "$CORE62L_TA_PUBLIC")
+if [[ -n ${SOM_TA_PUBLIC:-} ]]; then
+    ta=$(realpath -e "$SOM_TA_PUBLIC")
     openssl rsa -in "$ta" -pubin -pubout 2>/dev/null | cmp - "$ta"
 else
     ta="$out/fixtures/default.pem"

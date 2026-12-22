@@ -10,9 +10,9 @@
 #define __CONFIG_AM62L3_EVM_H
 
 #include <configs/ti_armv7_common.h>
-#ifdef CONFIG_CORE62L_AB
+#ifdef CONFIG_SOM_AB
 #include <configs/som-layout.h>
-#define CFG_ENV_FLAGS_LIST_STATIC CORE62L_BOOTCTL_FLAGS
+#define CFG_ENV_FLAGS_LIST_STATIC SOM_BOOTCTL_FLAGS
 #endif
 
 /* NAND Driver config */

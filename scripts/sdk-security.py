@@ -15,7 +15,7 @@ def ti_profile(d):
 
 
 def fit_name(d):
-    return "custMpk" if ti_profile(d) else "core62l"
+    return "custMpk" if ti_profile(d) else "som"
 
 
 def signing_pairs(d):
@@ -163,7 +163,7 @@ def policy(d,conf,out):
     put(e/"som/fit.sha256",hashlib.sha256(fit).hexdigest()+"\n")
     put(e/"som/audit.conf", "AUDIT_ACCESS="+("yes" if s["audit"]["access"] else "no")+"\n")
     put(e/"rauc/keyring.pem",(d/"ota/keyring.pem").read_text())
-    for file in ("pam.d/common-auth","pam.d/common-password","security/faillock.conf","ssh/sshd_config.d/00-core62l.conf"):
+    for file in ("pam.d/common-auth","pam.d/common-password","security/faillock.conf","ssh/sshd_config.d/00-som.conf"):
         v=(ROOT/"rootfs/enroll/etc"/file).read_text()
         for k,k2 in (("minlen","min_length"),("minclass","min_classes"),("deny","max_failures"),("unlock_time","unlock_seconds")):
             v=re.sub(r"\b"+k+r"\s*=\s*\d+",k+"="+str(a[k2]),v)
@@ -171,14 +171,14 @@ def policy(d,conf,out):
             v=re.sub(r"(?im)^(PasswordAuthentication|KbdInteractiveAuthentication)\s+.*\n?", "", v)
             v=("PasswordAuthentication "+("yes" if s["ssh"]["password_login"] else "no")+"\nKbdInteractiveAuthentication no\n"+v)
         put(e/file,v)
-    put(e/"core62l-security.toml",conf.read_text())
+    put(e/"som/security.toml",conf.read_text())
     print("PASS policy and public trust prepared, provisioning="+str(allow))
 
 def export_trust(d, dest):
     """Prepare public GPG verification files only. The signing machine stays separate."""
     fingerprint=(d/"release/signer.txt").read_text(encoding="ascii").strip()
     need(re.fullmatch("[A-F0-9]{40}",fingerprint), "expected full OpenPGP signing fingerprint")
-    ring=d/"release/core62l.gpg"
+    ring=d/"release/som.gpg"
     with tempfile.TemporaryDirectory() as home:
         args=["gpg","--homedir",home,"--no-options","--batch","--no-tty","--no-auto-key-retrieve"]
         packets=sp.check_output(args+["--list-packets",ring],stderr=sp.DEVNULL)
@@ -191,7 +191,7 @@ def export_trust(d, dest):
              "s" in records[i-1][11] for i,row in enumerate(records)), "wrong or inactive signing key")
     dest.mkdir(parents=True,exist_ok=False)
     put(dest/"signer.txt", fingerprint+"\n")
-    shutil.copyfile(ring,dest/"core62l.gpg")
+    shutil.copyfile(ring,dest/"som.gpg")
     print("PASS public release trust staged for review")
 
 def main():

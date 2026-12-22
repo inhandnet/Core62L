@@ -1,0 +1,13 @@
+# Dials when a supported modem with a SIM is present. The APN follows the SIM
+# operator. Ethernet stays preferred because its route metric is lower.
+[connection]
+id=cellular
+type=gsm
+autoconnect-retries=0
+[gsm]
+auto-config=true
+[ipv4]
+method=auto
+route-metric=700
+[ipv6]
+method=disabled

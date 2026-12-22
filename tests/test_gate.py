@@ -80,7 +80,7 @@ class Gate(unittest.TestCase):
         fp = next(x.split(':')[9] for x in run('--with-colons', '--list-keys').decode().splitlines()
                   if x.startswith('fpr:'))
         (home / 'signer.txt').write_text(fp)
-        (home / 'core62l.gpg').write_bytes(run('--export', fp))
+        (home / 'som.gpg').write_bytes(run('--export', fp))
         run('--digest-algo', 'SHA256', '--detach-sign', str(assets / 'SHA256SUMS'))
         gate.verify_signature(assets, home)
         (home / 'signer.txt').write_text('0'*40)

@@ -26,7 +26,7 @@ for t in zstd lz4 readelf; do command -v "$t" >/dev/null || die "缺少 $t"; don
 grep -q '^VERITY_ROOT_HASH=' "$VERITY" || die "$VERITY 不是 mkimage.sh 的 verity 参数文件"
 EPOCH="${SOURCE_DATE_EPOCH:-$(stat -c %Y "$TAR")}"
 
-WORK="$(mktemp -d /tmp/core62l-initramfs.XXXXXX)"
+WORK="$(mktemp -d /tmp/som-initramfs.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 ROOT="$WORK/root"
 mkdir "$ROOT"

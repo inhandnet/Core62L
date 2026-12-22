@@ -8,8 +8,8 @@ dest=$(realpath -m "${1:?new output directory}")
 mkdir -p "$dest"
 fetch() {
     local name=$1 sum=$2 url=$3
-    if [[ -n ${CORE62L_FIXTURE_CACHE:-} ]]; then
-        cp -- "$CORE62L_FIXTURE_CACHE/$name" "$dest/$name"
+    if [[ -n ${SOM_FIXTURE_CACHE:-} ]]; then
+        cp -- "$SOM_FIXTURE_CACHE/$name" "$dest/$name"
     else
         curl -q --fail --silent --show-error --proto '=https' --retry 3 \
             --connect-timeout 20 --max-time 90 -o "$dest/$name" "$url"

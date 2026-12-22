@@ -8,7 +8,7 @@ prerequisites for a release.
 ## Roles and inputs
 
 - Keep the signing key offline. Independently verify and review the public
-  keyring in `release/core62l.gpg` and the exact uppercase 40-digit signing
+  keyring in `release/som.gpg` and the exact uppercase 40-digit signing
   fingerprint in `release/signer.txt`. Both files are intentionally absent
   until a product key is approved. Never reuse a platform test key.
 - Keep the branch linear. Use an annotated stable tag of the form Vx.y.z

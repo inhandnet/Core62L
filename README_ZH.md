@@ -89,11 +89,13 @@ Core62L/
 
 构建入口集中在 `scripts/`，本 SDK 没有顶层 Makefile。
 
+> **说明：** 映翰通核心板产品使用相同的烧录步骤、升级方式、命令、配置路径和构建入口。共用名称以 `som` 开头，只有型号、主机名和镜像文件名等产品信息不同。
+
 ### 1.3 版本号
 
 | 项目 | 版本 | 查看位置 |
 | --- | --- | --- |
-| 固件 | `V1.0.0` | 文件名、`/etc/core62l-release` 或 `sudo core62lctl status` |
+| 固件 | `V1.0.0` | 文件名、`/etc/som-release` 或 `sudo somctl status` |
 | U-Boot | `2026.01-core62l-1.0.0` | 串口最先输出的几行 |
 
 `VER` 设置固件版本。`LOADER_VERSION` 设置 U-Boot 版本后缀，默认为 `1.0.0`。本地测试构建可加 `-devN` 后缀，例如 `V1.0.0-dev1`。
@@ -157,14 +159,14 @@ export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
 ```
 
-> **说明：** 离线安装时，把 Arm 原始压缩包路径作为 `setup-toolchain.sh` 的第二个参数。离线编译启动固件时，将 `CORE62L_FIXTURE_CACHE` 设为存放公开输入文件的目录，文件列表见 [prepare-dev-inputs.sh](scripts/prepare-dev-inputs.sh)。两者都会按固定摘要校验。
+> **说明：** 离线安装时，把 Arm 原始压缩包路径作为 `setup-toolchain.sh` 的第二个参数。离线编译启动固件时，将 `SOM_FIXTURE_CACHE` 设为存放公开输入文件的目录，文件列表见 [prepare-dev-inputs.sh](scripts/prepare-dev-inputs.sh)。两者都会按固定摘要校验。
 
 ### 2.5 基础根文件系统
 
 构建固件需要与 [base.sha256](filesystem/debian/base.sha256) 匹配的 Debian 13 arm64 基础压缩包，仓库不包含该文件。需要重新制作时，先审阅[软件包清单](filesystem/debian/packages.list)和[构建脚本](filesystem/debian/build.sh)，再到能联网、装有 `mmdebstrap` 和 AArch64 QEMU binfmt 的隔离主机上运行：
 
 ```bash
-sudo bash filesystem/debian/build.sh "$HOME/core62l-inputs/new-base.tar.zst"
+sudo bash filesystem/debian/build.sh "$HOME/som-inputs/new-base.tar.zst"
 ```
 
 Debian 软件包会更新，新压缩包的摘要也会变化。更新 `base.sha256` 前，请检查其中的账号、权限、固件和许可证。不要只为通过校验而修改摘要。
@@ -298,9 +300,9 @@ SDK 默认使用 TI 公开的 `custMpk` 开发密钥签名。未设置 `KEYS` �
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
-export BASE="$HOME/core62l-inputs/base.tar.zst"
+export BASE="$HOME/som-inputs/base.tar.zst"
 unset KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
-export OUT="$HOME/core62l-build-01"
+export OUT="$HOME/som-build-01"
 export VER=V1.0.0 JOBS=4
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
@@ -309,7 +311,7 @@ bash scripts/build-ab.sh
 只修改策略或根文件系统时，保留 `OUT`、`BASE`、`VER` 和已有的 `KEYS` 设置，换用新的 `BUILD_DIR` 重新生成镜像：
 
 ```bash
-export BUILD_DIR="$HOME/core62l-images-02"
+export BUILD_DIR="$HOME/som-images-02"
 export POLICY="$PWD/configs/security.toml"
 bash scripts/build-ab.sh images
 (cd "$BUILD_DIR/package/images" && sha256sum -c SHA256SUMS)
@@ -422,19 +424,22 @@ eMMC 布局由 [layout.toml](layout/layout.toml) 定义：
 | --- | --- |
 | 第一网口 | IPv4 DHCP |
 | 第二网口 | 静态地址 `192.168.4.100/24`，无默认路由 |
+| 蜂窝模组 | 插入支持的模组和 SIM 卡后自动拨号。APN 按 SIM 卡运营商选择，优先使用以太网。 |
 
 以下命令只读取系统状态：
 
 ```bash
-sudo core62lctl status
-sudo core62lctl security
-sudo core62lctl audit
+sudo somctl status
+sudo somctl security
+sudo somctl audit
 nmcli device status
 mmcli -L
 bluetoothctl show
 ```
 
-Docker 在首次使用时启动。已有容器时，会在开机后自动启动。首个用户默认不加入 `docker` 组。
+> **说明：** 蜂窝数据可能产生费用。如需关闭自动拨号，运行 `sudo nmcli connection modify cellular connection.autoconnect no`。如需手动设置 APN，运行 `sudo nmcli connection modify cellular gsm.auto-config no gsm.apn <apn>`。
+
+Docker 在首次使用时启动。已有容器时，会在开机后自动启动。首个用户默认不加入 `docker` 组。该用户无需 sudo 即可查看日志，使用串口、GPIO、I2C 和 SPI 设备，也可直接运行 `ifconfig` 等诊断命令。修改网络设置可能仍需 sudo。
 
 ### 7.3 启动日志说明
 
@@ -457,14 +462,14 @@ U-Boot 已关闭网络功能。它从 eMMC 的 boot0 或 boot1 读取序列号�
 升级包会写入非活动槽，单独重启后启用：
 
 ```bash
-sudo core62lctl update /path/to/approved.raucb
+sudo somctl update /path/to/approved.raucb
 sudo reboot
 ```
 
 重启后检查版本、活动槽和升级状态：
 
 ```bash
-sudo core62lctl status
+sudo somctl status
 ```
 
 只有首次设置已完成、挂载正常且 dm-verity 健康，新槽才会被确认。连续三次启动未确认后，下一次启动会回到原来的槽。共享启动器和用户数据不会回退。
@@ -496,17 +501,17 @@ sudo core62lctl status
 自定义构建时，将 `KEYS` 设为仓库外的目录，并在构建前检查：
 
 ```bash
-export KEYS=/path/to/core62l-keys
+export KEYS=/path/to/som-keys
 python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 ```
 
 | `KEYS` 下的路径 | 用途 |
 | --- | --- |
 | `boot/custMpk.key`、`boot/custMpk.crt` | 启动链和 SPL，RSA-4096，指数 65537 |
-| `fit/core62l.key`、`fit/core62l.crt` | 系统和安装器 FIT，使用另一对 RSA-4096 密钥 |
+| `fit/som.key`、`fit/som.crt` | 系统和安装器 FIT，使用另一对 RSA-4096 密钥 |
 | `optee/ta-public.pem` | OP-TEE 可信应用公钥，RSA-3072 或 4096，指数 65537 |
 | `ota/signer.key`、`ota/signer.crt`、`ota/keyring.pem` | RAUC 签名密钥、证书和信任证书 |
-| `release/signer.txt`、`release/core62l.gpg` | 可选的发布签名指纹和公钥环 |
+| `release/signer.txt`、`release/som.gpg` | 可选的发布签名指纹和公钥环 |
 
 不同用途使用不同密钥。目录权限设为 0700，私钥权限设为 0600 或 0400。不要上传私钥、工厂记录或整个输出目录。
 
@@ -601,7 +606,7 @@ sfdisk --list "$img/core62l-development.img"
 供版本维护者使用。请在已审阅提交的独立干净工作区中运行，输出目录放在仓库之外：
 
 ```bash
-work="$HOME/core62l-candidate-1"
+work="$HOME/som-candidate-1"
 export JOBS=4
 /usr/bin/python3 -IB scripts/build_candidate.py --version V1.0.0 \
   --toolchain /path/to/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz \
@@ -611,7 +616,7 @@ export JOBS=4
   --image "$work/image/core62l-V1.0.0.img" --candidate V1.0.0 "$(git rev-parse HEAD)"
 ```
 
-镜像在 `/etc/core62l-release` 中记录版本和源码提交。脚本不会创建标签、上传文件或测试硬件。测试和发布必须使用同一份压缩文件，具体步骤见[发布流程](RELEASING.md)。
+镜像在 `/etc/som-release` 中记录版本和源码提交。脚本不会创建标签、上传文件或测试硬件。测试和发布必须使用同一份压缩文件，具体步骤见[发布流程](RELEASING.md)。
 
 ---
 

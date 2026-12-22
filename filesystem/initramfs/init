@@ -13,10 +13,10 @@ mount -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev
 MKE2FS=/usr/sbin/mke2fs E2FSCK=/usr/sbin/e2fsck BLKID=/usr/sbin/blkid
 DMSETUP=/usr/sbin/dmsetup FW_PRINTENV=/usr/bin/fw_printenv FW_SETENV=/usr/bin/fw_setenv
 
-log() { echo "<6>core62l-init: $*" > /dev/kmsg; }	# KERN_INFO
+log() { echo "<6>som-init: $*" > /dev/kmsg; }	# KERN_INFO
 fatal() {
-	echo "<3>core62l-init: FATAL: $*" > /dev/kmsg	# KERN_ERR
-	echo "core62l-init: FATAL: $*" > /dev/console
+	echo "<3>som-init: FATAL: $*" > /dev/kmsg	# KERN_ERR
+	echo "som-init: FATAL: $*" > /dev/console
 	while :; do sleep 3600; done	# the hardware watchdog resets the board
 }
 
@@ -156,7 +156,7 @@ if [ -n "$DEGRADED" ]; then
 fi
 
 # Read policy directly from this boot's signed initramfs, including after OTA.
-for conf in pam.d/common-password pam.d/common-auth security/faillock.conf ssh/sshd_config.d/00-core62l.conf; do
+for conf in pam.d/common-password pam.d/common-auth security/faillock.conf ssh/sshd_config.d/00-som.conf; do
 	mount --bind "/newroot/run/som/layers/security/etc/$conf" "/newroot/etc/$conf" ||
 		rootfs_failed "policy mount"
 done

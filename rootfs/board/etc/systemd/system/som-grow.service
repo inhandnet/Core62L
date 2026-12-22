@@ -2,17 +2,17 @@
 [Unit]
 Description=Check and grow the Core62L SD root filesystem
 DefaultDependencies=no
-ConditionPathExists=!/var/lib/core62l-enroll/ready
+ConditionPathExists=!/var/lib/som-enroll/ready
 RequiresMountsFor=/ /boot/firmware /var/lib
 Requires=sysinit.target local-fs.target
 After=sysinit.target local-fs.target
 Conflicts=shutdown.target
-Before=core62l-enroll.service shutdown.target
+Before=som-enroll.service shutdown.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/python3 -IB /usr/lib/core62l/grow.py
+ExecStart=/usr/bin/python3 -IB /usr/lib/som/grow.py
 TimeoutStartSec=infinity
 StandardOutput=journal+console
 StandardError=journal+console

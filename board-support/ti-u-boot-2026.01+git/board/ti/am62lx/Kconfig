@@ -20,12 +20,12 @@ config CORE62L_AM62L32
 	  Select the dual-core module. The default is the single-core AM62L31.
 	  Use the matching Linux device tree for the fitted processor.
 
-config CORE62L_AB
+config SOM_AB
 	bool "Core62L EVM verified A/B boot"
 
-config CORE62L_PROVISION
+config SOM_PROVISION
 	bool "Core62L opt-in factory provisioning support"
-	depends on CORE62L_AB && K3_FUSE
+	depends on SOM_AB && K3_FUSE
 	default n
 
 source "board/ti/common/Kconfig"

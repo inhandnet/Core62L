@@ -113,7 +113,7 @@ cmd_arm() {
 	[ -z "$fallback" ] && [ "$(env_get EFUSE_REQ || :)" = 2 ] || return 0
 	slot="$(cmdline_arg rauc.slot)"
 	[ "$slot" = "$(env_get BOOT_ACTIVE)" ] && slot_confirmed "$slot" || return 1
-	[ -f /var/lib/core62l-enroll/ready ] && [ ! -s /run/som/degraded ] || return 1
+	[ -f /var/lib/som-enroll/ready ] && [ ! -s /run/som/degraded ] || return 1
 	if [ "$device" != HS-FS ]; then
 		printf 'EFUSE_REQ=0\n' | env_write
 		audit_log efuse action=refuse reason=device "device=$device"

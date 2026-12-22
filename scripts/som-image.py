@@ -151,7 +151,7 @@ def build_fit(args):
         raise ValueError("version must be a clean version identifier")
     initramfs = regular_input(args.initramfs, 0x84f00000 - 0x84000000) if args.initramfs else None
     new_output(args.output)
-    with tempfile.TemporaryDirectory(prefix="core62l-fit-") as work:
+    with tempfile.TemporaryDirectory(prefix="som-fit-") as work:
         work = Path(work)
         # U-Boot ulz4fn() requires a standard frame with independent blocks.
         # The legacy format (-l), used by the Linux decompressor, is rejected.
@@ -179,7 +179,7 @@ def initial_environment(work, mkenvimage, provision=False):
     allowed = re.findall(r"\b([A-Z_]+):[sd]w\b", _LAYOUT["image"]["bootctl_writable"])
     if set(allowed) != set(FACTORY_BOOTCTL):
         raise ValueError("factory bootctl does not match writable list")
-    for line in (UBOOT / "board/ti/am62lx/core62l-ab.env").read_text().splitlines():
+    for line in (UBOOT / "board/ti/am62lx/som-ab.env").read_text().splitlines():
         if "=" not in line:
             continue
         key, value = line.split("=", 1)
@@ -218,7 +218,7 @@ def build_image(args):
     # Keep the full rootfs A slot in the sparse image. No backup GPT is copied
     # into its tail (which may hold dm-verity hashes).
     length = layout["rootfs_a"][0] + layout["rootfs_a"][1]
-    with tempfile.TemporaryDirectory(prefix="core62l-image-") as work:
+    with tempfile.TemporaryDirectory(prefix="som-image-") as work:
         work = Path(work)
         loader = loader_filesystem(work, args.loader_dir, layout["loader"][1])
         if args.factory:
@@ -308,7 +308,7 @@ def build_sdflash(args):
     # it last, after the rest is written and verified (security.md C1.3).
     head = layout["boot_a"][0]
     new_output(args.output)
-    with tempfile.TemporaryDirectory(prefix="core62l-sdflash-") as work:
+    with tempfile.TemporaryDirectory(prefix="som-sdflash-") as work:
         work = Path(work)
         image = work / f"{burn.name}.xz"
         with image.open("xb") as stream:
@@ -382,12 +382,12 @@ def main():
     sdflash.add_argument("--output", type=Path, required=True)
     sdflash.set_defaults(function=build_sdflash)
     for command in (fit, sdflash):
-        command.add_argument("--key-name", choices=("custMpk", "core62l"), required=True)
+        command.add_argument("--key-name", choices=("custMpk", "som"), required=True)
     args = parser.parse_args()
     try:
         args.function(args)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        parser.exit(1, f"core62l-image: {exc}\n")
+        parser.exit(1, f"som-image: {exc}\n")
 
 
 if __name__ == "__main__":

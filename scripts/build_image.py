@@ -139,9 +139,9 @@ def augment(tree, meta, ci, module_root, version, checksums, candidate=None):
         meta[k] = (stat.S_IFREG|0o644, 0, 0, w8.sha(data))
 
     put("etc/fstab", f"PARTUUID={DISK:08x}-02 / ext4 defaults 0 1\nPARTUUID={DISK:08x}-01 /boot/firmware vfat nosuid,nodev,noexec,umask=0077 0 2\n".encode())
-    put("etc/core62l-release", w8.identity(candidate))
+    put("etc/som-release", w8.identity(candidate))
     directory("boot/firmware")
-    docs = "usr/share/doc/core62l/"
+    docs = "usr/share/doc/som/"
     for license_file in ["LICENSE", "THIRD-PARTY-NOTICES.md", "LICENSES/LICENSE.ti",
             "board-support/ti-linux-kernel-6.18.38+git-ti-rt/COPYING",
             "board-support/ti-linux-kernel-6.18.38+git-ti-rt/LICENSES/preferred/GPL-2.0",
@@ -329,20 +329,20 @@ def install_links(tree, meta, directory):
         meta[name] = (stat.S_IFLNK | 0o777, 0, 0, target)
 
 
-WATCHDOG = "etc/systemd/system.conf.d/60-core62l-watchdog.conf"
+WATCHDOG = "etc/systemd/system.conf.d/60-som-watchdog.conf"
 
 
 def overlay(tree, meta, directory):
     replacements = {"etc/security/faillock.conf", "etc/pam.d/common-auth",
                     "etc/pam.d/common-password"}
-    links = {"etc/systemd/system/default.target": "core62l-enroll.target"}
-    required = {WATCHDOG, "etc/systemd/system/core62l-enroll.target", "etc/systemd/system/core62l-enroll.service",
-                "etc/systemd/system/core62l-handover.service",
-                "etc/systemd/system/core62l-grow.service", "usr/local/sbin/core62l-enroll",
-                "usr/lib/core62l/grow.py", "etc/ssh/sshd_config.d/00-core62l.conf",
-                "etc/systemd/network/10-core62l-primary.network",
-                "etc/systemd/network/11-core62l-direct.network"}
-    required.update(f"etc/systemd/system/{unit}.d/50-core62l.conf"
+    links = {"etc/systemd/system/default.target": "som-enroll.target"}
+    required = {WATCHDOG, "etc/systemd/system/som-enroll.target", "etc/systemd/system/som-enroll.service",
+                "etc/systemd/system/som-handover.service",
+                "etc/systemd/system/som-grow.service", "usr/local/sbin/som-enroll",
+                "usr/lib/som/grow.py", "etc/ssh/sshd_config.d/00-som.conf",
+                "etc/systemd/network/10-som-primary.network",
+                "etc/systemd/network/11-som-direct.network"}
+    required.update(f"etc/systemd/system/{unit}.d/50-som.conf"
                     for unit in ("docker.socket", "docker.service", "containerd.service"))
     installed = set()
     for layer in ("board", "enroll"):
@@ -380,7 +380,7 @@ def overlay(tree, meta, directory):
                 meta[name] = (stat.S_IFREG | access, 0, 0, w8.sha(data))
             installed.add(name)
     need(required | set(links) | replacements <= installed, "incomplete first-boot configuration")
-    need(meta["usr/local/sbin/core62l-enroll"][0] & 0o111, "enrollment not executable")
+    need(meta["usr/local/sbin/som-enroll"][0] & 0o111, "enrollment not executable")
     install_links(tree, meta, directory)
     print(now(), "enrollment, SD growth and network overlay", len(installed) + len(target_links()))
 

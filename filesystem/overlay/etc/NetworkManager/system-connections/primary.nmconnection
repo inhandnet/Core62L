@@ -1,5 +1,5 @@
 [connection]
-id=Core62L primary
+id=primary
 type=ethernet
 [match]
 interface-name=eth0;end0;

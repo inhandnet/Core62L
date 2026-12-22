@@ -21,11 +21,11 @@ class Candidate(unittest.TestCase):
         self.commit = "a" * 40
 
     def test_development_identity(self):
-        self.assertEqual(image.identity(), b"PRODUCT=Core62L\nSTATUS=DEVELOPMENT_UNTESTED\n")
+        self.assertEqual(image.identity(), b"SOM_PRODUCT=Core62L\nSOM_STATUS=DEVELOPMENT_UNTESTED\n")
 
     def test_candidate_identity(self):
         self.assertEqual(image.identity(("V1.0.0", self.commit)),
-                         b"PRODUCT=Core62L\nVERSION=V1.0.0\nSOURCE_COMMIT=" + b"a"*40 + b"\n")
+                         b"SOM_PRODUCT=Core62L\nSOM_VERSION=V1.0.0\nSOM_SOURCE_COMMIT=" + b"a"*40 + b"\n")
         self.assertNotEqual(image.identity(("V1.0.0", self.commit)), image.identity())
 
     def test_invalid_versions(self):

@@ -53,7 +53,7 @@ def source(env, tag, event):
 def verify_signature(folder, trust):
     fp = (trust / 'signer.txt').read_text(encoding='ascii').strip()
     check(re.fullmatch('[A-F0-9]{40}', fp), 'pinned signing fingerprint')
-    keyring = (trust / 'core62l.gpg').resolve(strict=True)
+    keyring = (trust / 'som.gpg').resolve(strict=True)
     with tempfile.TemporaryDirectory() as home:
         result = subprocess.run(['gpgv', '--homedir', home, '--keyring', str(keyring),
                                  '--status-fd', '1', 'SHA256SUMS.sig', 'SHA256SUMS'],
