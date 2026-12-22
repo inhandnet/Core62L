@@ -89,11 +89,13 @@ Core62L/
 
 The build entry points are in `scripts/`. This SDK has no top-level Makefile.
 
+> **Note:** InHand SOM products share the same flashing steps, updates, commands, configuration paths and build entry points. Shared names start with `som`. Product values such as the model, host name and image file names differ.
+
 ### 1.3 Version Numbers
 
 | Item | Version | Where to check |
 | --- | --- | --- |
-| Firmware | `V1.0.0` | File name, `/etc/core62l-release` or `sudo core62lctl status` |
+| Firmware | `V1.0.0` | File name, `/etc/som-release` or `sudo somctl status` |
 | U-Boot | `2026.01-core62l-1.0.0` | First lines on the serial console |
 
 `VER` sets the firmware version. `LOADER_VERSION` sets the U-Boot suffix and defaults to `1.0.0`. Local test builds can add a `-devN` suffix, for example `V1.0.0-dev1`.
@@ -157,14 +159,14 @@ export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
 ```
 
-> **Note:** For an offline install, pass the original Arm archive as the second argument to `setup-toolchain.sh`. For an offline boot build, set `CORE62L_FIXTURE_CACHE` to a directory with the public inputs listed in [prepare-dev-inputs.sh](scripts/prepare-dev-inputs.sh). Both are checked against pinned digests.
+> **Note:** For an offline install, pass the original Arm archive as the second argument to `setup-toolchain.sh`. For an offline boot build, set `SOM_FIXTURE_CACHE` to a directory with the public inputs listed in [prepare-dev-inputs.sh](scripts/prepare-dev-inputs.sh). Both are checked against pinned digests.
 
 ### 2.5 Base Root Filesystem
 
 The firmware build needs a Debian 13 arm64 base archive matching [base.sha256](filesystem/debian/base.sha256). The archive is not stored in this repository. To create a replacement, review the [package list](filesystem/debian/packages.list) and [build script](filesystem/debian/build.sh), then run the script on an isolated host with network access, `mmdebstrap` and AArch64 QEMU binfmt:
 
 ```bash
-sudo bash filesystem/debian/build.sh "$HOME/core62l-inputs/new-base.tar.zst"
+sudo bash filesystem/debian/build.sh "$HOME/som-inputs/new-base.tar.zst"
 ```
 
 Debian packages change over time, so a new archive has a different digest. Review its accounts, permissions, firmware and licenses before updating `base.sha256`. Do not change the digest only to pass the check.
@@ -298,9 +300,9 @@ Use a new `OUT` for every full build:
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
-export BASE="$HOME/core62l-inputs/base.tar.zst"
+export BASE="$HOME/som-inputs/base.tar.zst"
 unset KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
-export OUT="$HOME/core62l-build-01"
+export OUT="$HOME/som-build-01"
 export VER=V1.0.0 JOBS=4
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
@@ -309,7 +311,7 @@ bash scripts/build-ab.sh
 To rebuild only the images after a policy or root filesystem change, keep `OUT`, `BASE`, `VER` and any `KEYS` setting, then use a new `BUILD_DIR`:
 
 ```bash
-export BUILD_DIR="$HOME/core62l-images-02"
+export BUILD_DIR="$HOME/som-images-02"
 export POLICY="$PWD/configs/security.toml"
 bash scripts/build-ab.sh images
 (cd "$BUILD_DIR/package/images" && sha256sum -c SHA256SUMS)
@@ -422,19 +424,22 @@ A blank password, Ctrl+C or Ctrl+D returns to `login:`. SSH stays disabled until
 | --- | --- |
 | First Ethernet port | IPv4 DHCP |
 | Second Ethernet port | Static `192.168.4.100/24`, no default route |
+| Cellular modem | Dials automatically when a supported modem and SIM are present. The APN follows the SIM operator. Ethernet is preferred. |
 
 These commands only read the system status:
 
 ```bash
-sudo core62lctl status
-sudo core62lctl security
-sudo core62lctl audit
+sudo somctl status
+sudo somctl security
+sudo somctl audit
 nmcli device status
 mmcli -L
 bluetoothctl show
 ```
 
-Docker starts on first use, or after boot if containers already exist. The first user is not added to the `docker` group.
+> **Note:** Cellular data may cost money. To stop automatic dialing, run `sudo nmcli connection modify cellular connection.autoconnect no`. To set the APN yourself, run `sudo nmcli connection modify cellular gsm.auto-config no gsm.apn <apn>`.
+
+Docker starts on first use, or after boot if containers already exist. The first user is not added to the `docker` group. It can read logs and use serial ports, GPIO, I2C and SPI devices without sudo. Diagnostic commands such as `ifconfig` also work directly, but changing network settings may need sudo.
 
 ### 7.3 Startup Messages
 
@@ -457,14 +462,14 @@ U-Boot has networking disabled. It reads the serial number and Ethernet addresse
 An update is written to the inactive slot and starts after a separate reboot:
 
 ```bash
-sudo core62lctl update /path/to/approved.raucb
+sudo somctl update /path/to/approved.raucb
 sudo reboot
 ```
 
 After the restart, check the version, active slot and update status:
 
 ```bash
-sudo core62lctl status
+sudo somctl status
 ```
 
 The new slot is confirmed only when setup is complete, the mounts work and dm-verity is healthy. After three unconfirmed attempts, the next boot returns to the previous slot. The shared loader and user data are not rolled back.
@@ -496,17 +501,17 @@ Audit events are written to the journal and `/audit/som.log`. The log rotates at
 For a custom build, set `KEYS` to a directory outside the repository and check it before building:
 
 ```bash
-export KEYS=/path/to/core62l-keys
+export KEYS=/path/to/som-keys
 python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 ```
 
 | Path under `KEYS` | Purpose |
 | --- | --- |
 | `boot/custMpk.key`, `boot/custMpk.crt` | Boot chain and SPL. RSA-4096, exponent 65537. |
-| `fit/core62l.key`, `fit/core62l.crt` | System and installer FIT. Use a separate RSA-4096 pair. |
+| `fit/som.key`, `fit/som.crt` | System and installer FIT. Use a separate RSA-4096 pair. |
 | `optee/ta-public.pem` | OP-TEE trusted application public key. RSA-3072 or 4096, exponent 65537. |
 | `ota/signer.key`, `ota/signer.crt`, `ota/keyring.pem` | RAUC signing key, certificate and trusted certificates |
-| `release/signer.txt`, `release/core62l.gpg` | Optional release signing fingerprint and public keyring |
+| `release/signer.txt`, `release/som.gpg` | Optional release signing fingerprint and public keyring |
 
 Use different keys for each purpose. Set the directory mode to 0700 and private key modes to 0600 or 0400. Never upload private keys, factory records or a full output directory.
 
@@ -601,7 +606,7 @@ The first boot expands the root partition to use the whole card, then follows th
 For release maintainers. Use a separate clean checkout of the reviewed commit and an output path outside the repository:
 
 ```bash
-work="$HOME/core62l-candidate-1"
+work="$HOME/som-candidate-1"
 export JOBS=4
 /usr/bin/python3 -IB scripts/build_candidate.py --version V1.0.0 \
   --toolchain /path/to/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz \
@@ -611,7 +616,7 @@ export JOBS=4
   --image "$work/image/core62l-V1.0.0.img" --candidate V1.0.0 "$(git rev-parse HEAD)"
 ```
 
-The image records its version and source commit in `/etc/core62l-release`. The script does not create a tag, upload files or test hardware. Test and publish the same compressed file. Follow the [release procedure](RELEASING.md).
+The image records its version and source commit in `/etc/som-release`. The script does not create a tag, upload files or test hardware. Test and publish the same compressed file. Follow the [release procedure](RELEASING.md).
 
 ---
 

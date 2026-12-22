@@ -123,7 +123,7 @@ fi
 grep -Fxq "LEGACY_MARKER_SHA256=$digest" "$w/card.conf"
 grep -Fxq "IMAGE_XZ_SHA256=$(sha256sum "$w/burn.xz" | cut -d' ' -f1)" "$w/card.conf"
 read_member fitImage security/etc/rauc/keyring.pem | cmp - "$KEYS/ota/keyring.pem"
-read_member fitImage security/etc/core62l-security.toml | cmp - "${SECURITY_DIR:-$OUT/security}/etc/core62l-security.toml"
+read_member fitImage security/etc/som/security.toml | cmp - "${SECURITY_DIR:-$OUT/security}/etc/som/security.toml"
 read_member fitImage security/etc/som/ota.conf > "$w/ota.conf"
 cmp "$w/ota.conf" "$SECURITY_DIR/etc/som/ota.conf"
 record=

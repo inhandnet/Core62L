@@ -9,4 +9,4 @@ chmod 0700 /audit
 mount -t vfat -o nosuid,nodev,noexec,umask=0077 "$(part loader)" /boot/firmware
 trap 'umount /boot/firmware' EXIT
 audit_log enrollment action=start
-/usr/local/sbin/core62l-enroll
+/usr/local/sbin/som-enroll

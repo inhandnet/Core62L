@@ -8,7 +8,7 @@ set -eu
 . /usr/lib/som-ota/lib.sh
 
 [ -z "$(cmdline_arg som.bootctl)" ] || exit 0	# fallback: bootctl-rebuild handles it
-[ -f /var/lib/core62l-enroll/ready ] && [ ! -s /run/som/degraded ] &&
+[ -f /var/lib/som-enroll/ready ] && [ ! -s /run/som/degraded ] &&
 	grep -qs ' /audit ' /proc/mounts && grep -qs ' /userdata ' /proc/mounts ||
 	{ audit_log ota-unhealthy reason=mount-or-enrollment; exit 1; }
 dmsetup status rootfs | grep -Eq '[[:space:]]verity[[:space:]]+V([[:space:]]|$)' ||

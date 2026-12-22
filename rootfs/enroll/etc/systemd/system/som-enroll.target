@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Local account setup on the serial console
-Requires=core62l-enroll.service
-After=core62l-enroll.service
+Requires=som-enroll.service
+After=som-enroll.service
 AllowIsolate=yes

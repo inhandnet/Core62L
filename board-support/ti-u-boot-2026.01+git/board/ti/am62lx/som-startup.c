@@ -381,7 +381,7 @@ static int prepare_gpt(struct mmc *mmc, bool rescue)
 	return ret;
 }
 
-#ifdef CONFIG_CORE62L_PROVISION
+#ifdef CONFIG_SOM_PROVISION
 #define EFUSE_FILE "EFUSE.BIN"
 static int read_efuse_blob(struct blk_desc *desc, u8 **blob, size_t *length)
 {
@@ -756,7 +756,7 @@ static int boot_medium(int dev, bool rescue)
 		boot_fallback(desc);
 		return ret;
 	}
-#ifdef CONFIG_CORE62L_PROVISION
+#ifdef CONFIG_SOM_PROVISION
 	if (!rescue && !dev && !IS_SD(mmc))
 		process_efuse_request(desc);
 #endif

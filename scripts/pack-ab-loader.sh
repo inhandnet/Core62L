@@ -12,7 +12,7 @@ package=$(realpath -e "${PACKAGE:?}")
 keys=$(realpath -e "${KEYS:?}/boot")
 fit_label=$(python3 -IB scripts/sdk-security.py fit-name --keys "$KEYS")
 grep -qx CONFIG_SPL_FIT_SIGNATURE=y "$obj/.config"
-grep -qx CONFIG_CORE62L_AB=y "$obj/.config"
+grep -qx CONFIG_SOM_AB=y "$obj/.config"
 test "$(fdtget "$package/control.dtb" "/signature/key-$fit_label" required)" = conf
 fw="$PWD/board-support/prebuilt-images/am62lxx-evm"
 mkdir "$package/loader"

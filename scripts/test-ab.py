@@ -84,7 +84,7 @@ int main(int argc, char **argv)
                     self.assertEqual(events, expected)
 
     def test_boot_intent(self):
-        digest = runpy.run_path(str(R/"scripts/core62l-image.py"))["legacy_marker_digest"]
+        digest = runpy.run_path(str(R/"scripts/som-image.py"))["legacy_marker_digest"]
         self.assertEqual(digest(None), "")
         legacy = digest("prior")
         for invalid in ("", "som", "prior.flasher=1", "a b", "*", "a\n", "a"*33):
@@ -137,7 +137,7 @@ class SigningProfiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             d=Path(folder)
             profile=d/"TI-DEVELOPMENT"
-            self.assertEqual(sdk["fit_name"](d),"core62l")
+            self.assertEqual(sdk["fit_name"](d),"som")
             profile.touch()
             self.assertEqual(sdk["fit_name"](d),"custMpk")
             with self.assertRaisesRegex(ValueError,"requires TEST-ONLY"):
@@ -170,7 +170,7 @@ class Local(unittest.TestCase):
                         ("/sys/class/rtc/rtc0",str(d/"rtc0")),
                         ("/proc/mounts",str(d/"mounts")),("/run/som",str(d/"run/som")),
                         ("=/audit/","="+str(d/"audit")+"/"),("chmod 0700 /audit",":"),
-                        ("sync /audit",":"),("/var/lib/core62l-enroll/ready",str(d/"ready")),
+                        ("sync /audit",":"),("/var/lib/som-enroll/ready",str(d/"ready")),
                         ("exec /usr/sbin/efuse arm","exit 97")):
                 t=t.replace(a,b)
             (d/name).write_text(t)

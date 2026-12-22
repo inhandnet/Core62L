@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 BOARD = Path(__file__).resolve().parents[1] / 'rootfs/board'
 SYSTEM = BOARD / 'etc/systemd/system'
-SPEC = importlib.util.spec_from_file_location('grow', BOARD / 'usr/lib/core62l/grow.py')
+SPEC = importlib.util.spec_from_file_location('grow', BOARD / 'usr/lib/som/grow.py')
 g = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(g)
 
@@ -58,7 +58,7 @@ class Board(unittest.TestCase):
 
     def test_network(self):
         network = BOARD / 'etc/systemd/network'
-        for number, filename in enumerate(('10-core62l-primary', '11-core62l-direct')):
+        for number, filename in enumerate(('10-som-primary', '11-som-direct')):
             config = configparser.ConfigParser()
             config.read(network / (filename + '.network'))
             self.assertEqual(config['Match']['Name'].split(), [f'eth{number}', f'end{number}'])
@@ -81,12 +81,12 @@ class Board(unittest.TestCase):
                      'docker.service', 'docker.socket', 'containerd.service',
                      'systemd-resolved.service', 'avahi-daemon.socket',
                      'avahi-daemon.service', 'wpa_supplicant.service'):
-            gate = SYSTEM / (unit + '.d/50-core62l.conf')
+            gate = SYSTEM / (unit + '.d/50-som.conf')
             self.assertIn(f'ConditionPathExists={g.READY}', gate.read_text().splitlines())
-        unit = (SYSTEM / 'core62l-grow.service').read_text()
+        unit = (SYSTEM / 'som-grow.service').read_text()
         self.assertIn('DefaultDependencies=no', unit)
         self.assertIn(f'ConditionPathExists=!{g.READY}', unit)
-        self.assertIn('Before=core62l-enroll.service', unit)
+        self.assertIn('Before=som-enroll.service', unit)
         self.assertNotIn('WantedBy=', unit)
 
 

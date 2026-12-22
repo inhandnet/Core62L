@@ -43,11 +43,11 @@ def main():
     output = destination(ROOT, args.output)
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C.UTF-8",
            "TZ": "UTC", "PYTHONDONTWRITEBYTECODE": "1", "HOME": str(output / "home")}
-    for key in ("JOBS", "CORE62L_FIXTURE_CACHE", "https_proxy", "HTTPS_PROXY", "NO_PROXY"):
+    for key in ("JOBS", "SOM_FIXTURE_CACHE", "https_proxy", "HTTPS_PROXY", "NO_PROXY"):
         if key in os.environ:
             env[key] = os.environ[key]
-    if "CORE62L_FIXTURE_CACHE" in env:
-        env["CORE62L_FIXTURE_CACHE"] = str(Path(env["CORE62L_FIXTURE_CACHE"]).resolve(strict=True))
+    if "SOM_FIXTURE_CACHE" in env:
+        env["SOM_FIXTURE_CACHE"] = str(Path(env["SOM_FIXTURE_CACHE"]).resolve(strict=True))
     os.environ.clear()
     os.environ.update(env)
     commit = source(ROOT)

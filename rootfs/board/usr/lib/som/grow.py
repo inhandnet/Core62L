@@ -15,7 +15,7 @@ FAT = 2048
 ROOT = 65 * 2048
 INITIAL = 1983 * 2048
 IMAGE = ROOT + INITIAL
-READY = Path('/var/lib/core62l-enroll/ready')
+READY = Path('/var/lib/som-enroll/ready')
 
 
 def need(ok, why):

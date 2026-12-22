@@ -6,13 +6,13 @@ export PATH
 . /usr/lib/som-ota/lib.sh
 case "${1:-}" in
     status)
-        cat /run/som/lower/etc/core62l-release
+        cat /run/som/lower/etc/som-release
         printf 'Running slot %s\n' "$(cmdline_arg rauc.slot)"
         [ ! -s /run/som/degraded ] || cat /run/som/degraded
         [ ! -s /run/som/ota-reject ] || cat /run/som/ota-reject
         exec rauc status ;;
     security)
-        cat /run/som/layers/security/etc/core62l-security.toml
+        cat /run/som/layers/security/etc/som/security.toml
         exec openssl x509 -noout -fingerprint -sha256 -in /run/som/layers/security/etc/rauc/keyring.pem ;;
     update)
         [ "$#" = 2 ] && [ -f "$2" ] || exit 2
@@ -31,5 +31,5 @@ case "${1:-}" in
     efuse)
         [ "$#" = 2 ] && [ "$2" = show ] || exit 2
         exec /usr/sbin/efuse show ;;
-    *) echo "usage: core62lctl status | security | audit | update BUNDLE | efuse show" >&2; exit 2 ;;
+    *) echo "usage: somctl status | security | audit | update BUNDLE | efuse show" >&2; exit 2 ;;
 esac

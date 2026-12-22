@@ -18,7 +18,7 @@ rm -f "$decision" "$efuse" "$refused"
 
 # A refused bundle. rauc install only says "Pre-install handler error", so the
 # reason goes where people look: RAUC's log ("<< error": recorded as "Error:"),
-# /run/som/ota-reject (core62lctl status) and the audit log.
+# /run/som/ota-reject (somctl status) and the audit log.
 reject() {	# <reason> <audit event and fields...>
 	local why="$1"
 	shift

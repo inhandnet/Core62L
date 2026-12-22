@@ -96,7 +96,7 @@ def generate(folder, version):
         mbr = stream.read(512)
         size = image.u32(mbr,474)*512
         fs = image.Ext4(image.region(stream,image.u32(mbr,470)*512,size),size)
-        image.require(fs.content(fs.lookup("/etc/core62l-release"), 65536) == expected,
+        image.require(fs.content(fs.lookup("/etc/som-release"), 65536) == expected,
                       "image identity mismatch")
         status = fs.content(fs.lookup("/var/lib/dpkg/status"),32*image.MIB).decode()
         inventory = audit_rootfs.packages(status)

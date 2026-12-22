@@ -2,12 +2,12 @@
 [Unit]
 Description=Enroll the first local administrator
 DefaultDependencies=no
-Requires=sysinit.target local-fs.target systemd-random-seed.service core62l-grow.service
-After=sysinit.target local-fs.target systemd-random-seed.service core62l-grow.service
+Requires=sysinit.target local-fs.target systemd-random-seed.service som-grow.service
+After=sysinit.target local-fs.target systemd-random-seed.service som-grow.service
 RequiresMountsFor=/boot/firmware /etc /home /var/lib
 Conflicts=shutdown.target
 Before=shutdown.target
-OnSuccess=core62l-handover.service
+OnSuccess=som-handover.service
 
 [Service]
 Type=oneshot
@@ -19,4 +19,4 @@ StandardError=tty
 TTYPath=/dev/ttyS0
 TTYReset=yes
 TTYVHangup=yes
-ExecStart=/usr/local/sbin/core62l-enroll
+ExecStart=/usr/local/sbin/som-enroll

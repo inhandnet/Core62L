@@ -1,5 +1,5 @@
 [connection]
-id=Core62L direct
+id=direct
 type=ethernet
 [match]
 interface-name=eth1;end1;

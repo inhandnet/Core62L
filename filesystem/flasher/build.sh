@@ -24,7 +24,7 @@ for k in VERSION IMAGE IMAGE_XZ_SHA256 IMAGE_SIZE HEAD_MIB HEAD_SHA256 BODY_SHA2
 done
 EPOCH="${SOURCE_DATE_EPOCH:-$(stat -c %Y "$TAR")}"
 
-WORK="$(mktemp -d /tmp/core62l-flasher.XXXXXX)"
+WORK="$(mktemp -d /tmp/som-flasher.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 LIBDIR=usr/lib/aarch64-linux-gnu
 # --ignore-zeros: tar reads to the end of the stream instead of stopping at the

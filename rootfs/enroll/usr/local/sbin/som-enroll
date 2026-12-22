@@ -69,7 +69,7 @@ read_field() {
 first_login() {
     local name
     while :; do
-        printf '\nCore62L first login. Enter %s to set the initial password.\n' "$user"
+        printf '\nFirst login. Enter %s to set the initial password.\n' "$user"
         if ! read_field -p 'login: ' name; then
             printf '\n'
             sleep 1
@@ -135,7 +135,7 @@ save_state() {
 }
 
 prepare_user() {
-    local nonce pending entry marker uid gid name home shell unused
+    local nonce pending entry marker uid gid name home shell unused group groups
     if [[ -f $state/pending ]]; then
         read -r pending nonce < "$state/pending" || fail 'Incomplete setup state.'
         [[ $pending == "$user" && $nonce =~ ^[a-f0-9-]{36}$ ]] || fail 'Unexpected pending account.'
@@ -153,11 +153,17 @@ prepare_user() {
     # Membership is granted only by useradd, never to a pre-existing account.
     if ! getent passwd "$user" >/dev/null; then
         [[ ! -e /home/$user && ! -L /home/$user ]] || fail 'Unexpected home.'
-        useradd -m -U -s /bin/bash -G sudo -c "Core62L $nonce" "$user" || fail 'Cannot create account.'
+        # Serial ports, logs, networks and peripherals work without sudo. The
+        # docker group is left out because it grants full root access.
+        groups=sudo
+        for group in dialout adm systemd-journal netdev plugdev audio video bluetooth gpio i2c spi; do
+            if getent group "$group" >/dev/null; then groups+=,$group; fi
+        done
+        useradd -m -U -s /bin/bash -G "$groups" -c "SOM $nonce" "$user" || fail 'Cannot create account.'
     fi
     entry=$(getent passwd "$user") || fail 'No local account.'
     IFS=: read -r name unused uid gid marker home shell <<< "$entry"
-    [[ $name == "$user" && $marker == "Core62L $nonce" &&
+    [[ $name == "$user" && $marker == "SOM $nonce" &&
        $uid -ge 1000 && $uid -lt 60000 && $home == "/home/$user" &&
        $shell == /bin/bash && -d $home && ! -L $home &&
        $(stat -c %u "$home") == "$uid" && " $(id -nG "$user") " == *" sudo "* ]] ||
@@ -190,7 +196,7 @@ enroll_account() (
     set -euo pipefail
     umask 077
     export LC_ALL=C
-    local file=$1 state=/var/lib/core62l-enroll user password public_key
+    local file=$1 state=/var/lib/som-enroll user password public_key
     [[ $EUID == 0 && $(passwd -S root) == 'root L '* ]] || fail 'Root must be locked.'
     [[ ! -L $state ]] || fail 'Invalid setup directory.'
     install -d -m 0700 -o root -g root "$state" || fail 'State directory failed.'
@@ -235,20 +241,20 @@ main() {
     set -euo pipefail
     umask 077
     export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
-    [[ -t 0 && $(systemctl get-default) == core62l-enroll.target ]] || fail 'Not in local setup.'
+    [[ -t 0 && $(systemctl get-default) == som-enroll.target ]] || fail 'Not in local setup.'
     stty 115200 cs8 -parenb -cstopb -crtscts
     check_boot_mount /boot/firmware || fail 'Writable boot volume required.'
     enroll_account /boot/firmware/sysconfig.txt
     if ! systemctl set-default multi-user.target; then
-        rm -f -- /var/lib/core62l-enroll/ready
+        rm -f -- /var/lib/som-enroll/ready
         sync
         fail 'Cannot select normal boot.'
     fi
     sync
-    # core62l-handover.service starts the normal system once this service has
+    # som-handover.service starts the normal system once this service has
     # exited and released the serial console. No restart is needed.
     printf '\nSetup complete. Starting the system, then log in as %s.\n' \
-        "$(< /var/lib/core62l-enroll/ready)"
+        "$(< /var/lib/som-enroll/ready)"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

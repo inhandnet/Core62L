@@ -251,12 +251,12 @@ class Ext4:
 
 def identity(candidate=None):
     if candidate is None:
-        return b"PRODUCT=Core62L\nSTATUS=DEVELOPMENT_UNTESTED\n"
+        return b"SOM_PRODUCT=Core62L\nSOM_STATUS=DEVELOPMENT_UNTESTED\n"
     version, commit = candidate
     require(re.fullmatch(r"V(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version),
             "invalid candidate version")
     require(re.fullmatch(r"[a-f0-9]{40}", commit), "invalid source commit")
-    return f"PRODUCT=Core62L\nVERSION={version}\nSOURCE_COMMIT={commit}\n".encode("ascii")
+    return f"SOM_PRODUCT=Core62L\nSOM_VERSION={version}\nSOM_SOURCE_COMMIT={commit}\n".encode("ascii")
 
 
 def check(file, size, expected, version, candidate=None):
@@ -276,7 +276,7 @@ def check(file, size, expected, version, candidate=None):
     root.lookup("/boot/firmware", True)
     root.lookup("/usr/lib/modules/" + version, True)
     root.content(root.lookup("/usr/lib/modules/" + version + "/modules.dep"), 8*MIB)
-    release = root.content(root.lookup("/etc/core62l-release"), 65536)
+    release = root.content(root.lookup("/etc/som-release"), 65536)
     require(release == identity(candidate), "unexpected image version or source commit")
     fstab = root.content(root.lookup("/etc/fstab"), 65536)
     rows = [x.partition(b"#")[0].decode().split() for x in fstab.splitlines()]

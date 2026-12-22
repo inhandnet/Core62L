@@ -158,13 +158,13 @@ int main(void) {
     def test_uart_service_policy(self):
         etc = ROOT / "filesystem/overlay/etc/systemd"
         units = etc / "system"
-        unit = (units / "core62l-enroll.service").read_text()
+        unit = (units / "som-enroll.service").read_text()
         for line in ("Type=exec", "Restart=on-failure", "TTYPath=/dev/ttyS0",
                      "TTYRows=24", "TTYColumns=80", "PrivateMounts=yes"):
             self.assertIn(line, unit.splitlines())
         self.assertNotIn("udev-trigger", unit)
-        self.assertIn("OnSuccess=core62l-handover.service", unit.splitlines())
+        self.assertIn("OnSuccess=som-handover.service", unit.splitlines())
         self.assertNotIn("RemainAfterExit", unit)
         self.assertNotIn("network.target", (units / "systemd-user-sessions.service").read_text())
-        self.assertIn("Type=simple", (units / "serial-getty@ttyS0.service.d/20-core62l-console.conf").read_text())
-        self.assertIn("LogLevel=notice", (etc / "system.conf.d/60-core62l-console.conf").read_text())
+        self.assertIn("Type=simple", (units / "serial-getty@ttyS0.service.d/20-som-console.conf").read_text())
+        self.assertIn("LogLevel=notice", (etc / "system.conf.d/60-som-console.conf").read_text())

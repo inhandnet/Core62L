@@ -38,10 +38,10 @@ fi
 "$RAUC" --version
 python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 echo "$(cat filesystem/debian/base.sha256)  $BASE" | sha256sum --check -
-export CORE62L_PROVISION
-CORE62L_PROVISION=$(python3 -IB -c 'import sys,tomllib; print(int(tomllib.load(open(sys.argv[1],"rb"))["provision"]["enabled"]))' "$POLICY")
-[[ -z ${FACTORY_RECORD:-} || $CORE62L_PROVISION == 1 ]] || { echo 'Provisioning disabled' >&2; exit 1; }
-if [[ $CORE62L_PROVISION == 1 && -e $KEYS/TEST-ONLY ]]; then
+export SOM_PROVISION
+SOM_PROVISION=$(python3 -IB -c 'import sys,tomllib; print(int(tomllib.load(open(sys.argv[1],"rb"))["provision"]["enabled"]))' "$POLICY")
+[[ -z ${FACTORY_RECORD:-} || $SOM_PROVISION == 1 ]] || { echo 'Provisioning disabled' >&2; exit 1; }
+if [[ $SOM_PROVISION == 1 && -e $KEYS/TEST-ONLY ]]; then
     echo "Test credentials cannot enable provisioning" >&2
     exit 1
 fi
@@ -51,16 +51,16 @@ if [[ $mode == full ]]; then
     python3 -IB layout/gen.py
     bash scripts/build-atf.sh
     bash scripts/build-ab-uboot.sh
-    CORE62L_TA_PUBLIC="$KEYS/optee/ta-public.pem" bash scripts/build-optee.sh
+    SOM_TA_PUBLIC="$KEYS/optee/ta-public.pem" bash scripts/build-optee.sh
     bash scripts/build-linux.sh
     bash scripts/stage-modules.sh "$OUT/linux" "$OUT/modules"
 else
     [[ -d $OUT && -n ${BUILD_DIR:-} ]] || { echo 'images requires existing OUT and fresh BUILD_DIR' >&2; exit 2; }
 fi
-if [[ "$CORE62L_PROVISION" == 1 ]]; then
-    grep -qx CONFIG_CORE62L_PROVISION=y "$OUT/uboot/.config"
+if [[ "$SOM_PROVISION" == 1 ]]; then
+    grep -qx CONFIG_SOM_PROVISION=y "$OUT/uboot/.config"
 else
-    if grep -Eq '^CONFIG_(CORE62L_PROVISION|CMD_FUSE|K3_FUSE)=y' "$OUT/uboot/.config"; then
+    if grep -Eq '^CONFIG_(SOM_PROVISION|CMD_FUSE|K3_FUSE)=y' "$OUT/uboot/.config"; then
         echo "Production provisioning code is enabled in a standard build" >&2
         exit 1
     fi

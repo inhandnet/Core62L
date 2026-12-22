@@ -80,7 +80,7 @@ ulong bsp_fit_max_size(void)
 	return SZ_64M;
 }
 
-#ifdef CONFIG_CORE62L_PROVISION
+#ifdef CONFIG_SOM_PROVISION
 #define EFUSE_ADDR 0x82000000UL
 #define EFUSE_MAX_SIZE (SZ_4K * 3)
 /* ---- TI keywriter-lite validation (TI K3 specific) ---------------------- */

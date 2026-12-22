@@ -27,6 +27,13 @@ for file in regulatory.db regulatory.db.p7s; do
        $(readlink "$root/etc/alternatives/$file") == "/lib/firmware/$file-upstream" &&
        -s "$root/usr/lib/firmware/$file-upstream" ]] || die "incorrect regulatory database link: $file"
 done
+# Every user can find ifconfig and similar tools. Login shells use profile.d.
+sed -i 's|^ENV_PATH[[:space:]].*|ENV_PATH\tPATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin|' "$root/etc/login.defs"
+grep -q '^ENV_PATH.*:/usr/sbin' "$root/etc/login.defs" || die 'user PATH not updated'
+# Groups for the udev rules. The first user joins them during enrollment.
+for group in gpio i2c spi; do
+    grep -q "^$group:" "$root/etc/group" || groupadd -R "$root" -r "$group"
+done
 # Do not inherit the base archive builder's hostname.
 printf 'core62l\n' > "$root/etc/hostname"
 sed -i -E '/^127\.0\.1\.1[[:space:]]/d' "$root/etc/hosts"
@@ -41,14 +48,14 @@ for layer in rootfs/enroll filesystem/overlay "$MODS/usr"; do
         tar -C "$dest" --no-overwrite-dir -xpf -
 done
 install -D -m644 layout/bootctl-default.env "$root/usr/lib/som-ota/bootctl-default.env"
-install -D -m644 rootfs/board/etc/systemd/system.conf.d/60-core62l-watchdog.conf "$root/etc/systemd/system.conf.d/60-core62l-watchdog.conf"
+install -D -m644 rootfs/board/etc/systemd/system.conf.d/60-som-watchdog.conf "$root/etc/systemd/system.conf.d/60-som-watchdog.conf"
 mkdir -p "$root"/{boot/firmware,userdata,persist,audit,etc/rauc}
 chmod 0700 "$root/audit"
 chmod 0600 "$root"/etc/NetworkManager/system-connections/*.nmconnection
 ln -sfn /run/rauc/system.conf "$root/etc/rauc/system.conf"
 ln -sfn /run/NetworkManager/resolv.conf "$root/etc/resolv.conf"
 ln -sfn /dev/null "$root/etc/systemd/system/sshd-keygen.service"
-ln -sfn core62l-enroll.target "$root/etc/systemd/system/default.target"
+ln -sfn som-enroll.target "$root/etc/systemd/system/default.target"
 cat > "$root/etc/apt/sources.list" <<'REPOS'
 deb https://deb.debian.org/debian trixie main non-free-firmware
 deb https://deb.debian.org/debian trixie-updates main non-free-firmware
@@ -80,7 +87,7 @@ diff -u filesystem/debian/enabled-units.list "$WORK/units" ||
     die 'enabled units differ from filesystem/debian/enabled-units.list'
 for file in usr/lib/firmware/{rtw88/rtw8821c_fw.bin,rtl_bt/rtl8821cs_{fw,config}.bin} \
             usr/bin/{rauc,mmcli,nmcli,bluetoothctl,fw_printenv,python3,ssh-keygen} \
-            usr/sbin/{sshd,pppd,dmsetup,core62lctl} usr/lib/aarch64-linux-gnu/security/{pam_faillock,pam_pwquality}.so; do
+            usr/sbin/{sshd,pppd,dmsetup,somctl} usr/lib/aarch64-linux-gnu/security/{pam_faillock,pam_pwquality}.so; do
     test -s "$root/$file" || die "missing $file"
 done
 for ko in rtw88_8821cs btrtl hci_uart option usb_wwan ppp_generic ppp_async qmi_wwan cdc_mbim cdc-wdm; do
@@ -89,8 +96,7 @@ done
 for id in 6002 0904; do
     grep -qi "usb:v2C7Cp$id" "$root"/usr/lib/modules/*/modules.alias || die "missing $id"
 done
-printf 'PRODUCT=Core62L\nVERSION=%s\nLAYOUT=ab1\n' "$VERSION" >"$root/etc/core62l-release"
-printf 'SOM_PRODUCT=Core62L\nSOM_VERSION=%s\nSOM_BUILD_TIME=%s\n' \
+printf 'SOM_PRODUCT=Core62L\nSOM_VERSION=%s\nSOM_BUILD_TIME=%s\nSOM_LAYOUT=ab1\n' \
     "$VERSION" "$(date -u -d "@$EPOCH" +%FT%TZ)" >"$root/etc/som-release"
 # systemd uses the file's mtime as a minimum clock when the RTC is invalid.
 install -m644 /dev/null "$root/usr/lib/clock-epoch"

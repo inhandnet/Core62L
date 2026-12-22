@@ -18,7 +18,7 @@ while grep -q ' /oldroot' /proc/mounts && [ "$i" -lt 3 ]; do
 	i=$((i + 1))
 done
 if grep -q ' /oldroot' /proc/mounts; then
-	echo "<4>core62l-exitrd: still mounted: $(awk '$2 ~ /^\/oldroot/ { printf "%s ", $2 }' /proc/mounts)" > /dev/kmsg
+	echo "<4>som-exitrd: still mounted: $(awk '$2 ~ /^\/oldroot/ { printf "%s ", $2 }' /proc/mounts)" > /dev/kmsg
 fi
 sync
 case "$1" in

@@ -11,7 +11,7 @@ from build_image import target_links
 
 
 ROOT = Path(__file__).resolve().parents[1] / "rootfs" / "enroll"
-SCRIPT = ROOT / "usr/local/sbin/core62l-enroll"
+SCRIPT = ROOT / "usr/local/sbin/som-enroll"
 UNITS = ROOT / "etc/systemd/system"
 
 
@@ -131,6 +131,22 @@ prepare_user
 """ % passwd, success=False)
                 self.assertFalse((self.work / "pending").exists())
 
+    def test_user_groups(self):
+        # Only groups present in the image are used. docker is never granted.
+        result = self.shell("""
+state=. user=core62l-test
+save_state() { :; }
+getent() {
+    case "$1 $2" in
+    "group dialout"|"group netdev"|"group gpio"|"group docker") return 0 ;;
+    *) return 2 ;;
+    esac
+}
+useradd() { printf 'GROUPS %s\\n' "$6"; exit 0; }
+prepare_user
+""")
+        self.assertIn("GROUPS sudo,dialout,netdev,gpio\n", result)
+
     def test_other_pending_identity(self):
         (self.work / "pending").write_text("tester " + "a" * 36 + "\n")
         self.shell("state=. user=debian; prepare_user", success=False)
@@ -160,25 +176,25 @@ check_boot_mount .
         self.assertFalse((self.work / "ready").exists())
 
     def test_units(self):
-        self.assertEqual(os.readlink(UNITS / "default.target"), "core62l-enroll.target")
+        self.assertEqual(os.readlink(UNITS / "default.target"), "som-enroll.target")
         self.assertEqual(target_links()["etc/systemd/system/sshd-keygen.service"], "/dev/null")
-        unit = (UNITS / "core62l-enroll.service").read_text()
+        unit = (UNITS / "som-enroll.service").read_text()
         # The normal system starts after setup exits, without a restart.
         self.assertNotIn("reboot", SCRIPT.read_text())
-        self.assertIn("OnSuccess=core62l-handover.service", unit.splitlines())
+        self.assertIn("OnSuccess=som-handover.service", unit.splitlines())
         self.assertNotIn("RemainAfterExit", unit)
-        handover = (UNITS / "core62l-handover.service").read_text().splitlines()
-        self.assertIn("ConditionPathExists=/var/lib/core62l-enroll/ready", handover)
+        handover = (UNITS / "som-handover.service").read_text().splitlines()
+        self.assertIn("ConditionPathExists=/var/lib/som-enroll/ready", handover)
         self.assertIn("ExecStart=/usr/bin/systemctl --no-block start multi-user.target", handover)
         self.assertIn("TTYPath=/dev/ttyS0", unit)
         for key in ("Requires=", "After="):
             line, = [v for v in unit.splitlines() if v.startswith(key)]
-            self.assertIn("core62l-grow.service", line)
+            self.assertIn("som-grow.service", line)
             self.assertIn("systemd-random-seed.service", line)
         for unit in ("getty@.service", "serial-getty@.service", "ssh.service", "ssh.socket",
                      "console-getty.service", "sshd@.service"):
-            dropin = UNITS / (unit + ".d") / "10-core62l-enroll.conf"
-            self.assertIn("ConditionPathExists=/var/lib/core62l-enroll/ready", dropin.read_text())
+            dropin = UNITS / (unit + ".d") / "10-som-enroll.conf"
+            self.assertIn("ConditionPathExists=/var/lib/som-enroll/ready", dropin.read_text())
 
     def test_policy(self):
         for path, rules in [
@@ -186,7 +202,7 @@ check_boot_mount .
                                        "pam_pwquality.so", "use_authtok", "yescrypt"]),
             ("pam.d/common-auth", ["preauth", "authfail", "authsucc"]),
             ("security/faillock.conf", ["deny = 5", "fail_interval = 900", "unlock_time = 600"]),
-            ("ssh/sshd_config.d/00-core62l.conf", ["MaxAuthTries 3", "PermitRootLogin no",
+            ("ssh/sshd_config.d/00-som.conf", ["MaxAuthTries 3", "PermitRootLogin no",
                                                  "PermitEmptyPasswords no", "UsePAM yes"]),
         ]:
             text = (ROOT / "etc" / path).read_text()

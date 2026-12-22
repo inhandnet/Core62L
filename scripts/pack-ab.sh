@@ -18,7 +18,7 @@ mkdir "$PACKAGE/images"
 tools="$OUT/uboot/tools"
 kernel="$OUT/linux/arch/arm64/boot/Image"
 dtb="$OUT/linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb"
-img=(python3 -IB scripts/core62l-image.py)
+img=(python3 -IB scripts/som-image.py)
 fit=(--key-name "$fit_label" --kernel "$kernel" --keys "$KEYS/fit" --mkimage "$tools/mkimage" --version "$VER")
 cp "$OUT/uboot/dts/dt.dtb" "$PACKAGE/control.dtb"
 "${img[@]}" fit "${fit[@]}" --dtb "evm=$dtb" --initramfs "$root/initramfs.cpio.lz4" \
@@ -31,7 +31,7 @@ sd="$PACKAGE/images/Core62L-SDFLASH-$VER-$stamp.img"
 ota="$PACKAGE/images/Core62L-$VER.raucb"
 factory=()
 if [[ -n ${FACTORY_RECORD:-} ]]; then
-    grep -qx CONFIG_CORE62L_PROVISION=y "$OUT/uboot/.config"
+    grep -qx CONFIG_SOM_PROVISION=y "$OUT/uboot/.config"
     grep -qx PROVISION=1 "${SECURITY_DIR:-$OUT/security}/etc/som/ota.conf"
     test ! -e "$KEYS/TEST-ONLY"
     test -f "$FACTORY_RECORD" && test -s "$FACTORY_RECORD"

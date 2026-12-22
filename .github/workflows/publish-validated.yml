@@ -26,7 +26,7 @@ name: Verify or publish an approved draft
 permissions:
   contents: read
 concurrency:
-  group: core62l-release
+  group: som-release
   cancel-in-progress: false
 jobs:
   review:

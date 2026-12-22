@@ -10,7 +10,7 @@ After=local-fs.target systemd-random-seed.service systemd-tmpfiles-setup.service
 RequiresMountsFor=/etc /home /var/lib
 Conflicts=shutdown.target
 Before=shutdown.target
-OnSuccess=core62l-handover.service
+OnSuccess=som-handover.service
 
 [Service]
 Type=exec
@@ -27,4 +27,4 @@ TTYRows=24
 TTYColumns=80
 TTYReset=yes
 TTYVHangup=yes
-ExecStart=/usr/local/sbin/core62l-setup
+ExecStart=/usr/local/sbin/som-setup

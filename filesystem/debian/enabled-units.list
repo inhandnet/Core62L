@@ -5,7 +5,7 @@ system/dbus-fi.w1.wpa_supplicant1.service -> /usr/lib/systemd/system/wpa_supplic
 system/dbus-org.bluez.service -> /usr/lib/systemd/system/bluetooth.service
 system/dbus-org.freedesktop.ModemManager1.service -> /usr/lib/systemd/system/ModemManager.service
 system/dbus-org.freedesktop.nm-dispatcher.service -> /usr/lib/systemd/system/NetworkManager-dispatcher.service
-system/default.target -> core62l-enroll.target
+system/default.target -> som-enroll.target
 system/modprobe@configfs.service -> /dev/null
 system/modprobe@drm.service -> /dev/null
 system/modprobe@efi_pstore.service -> /dev/null
