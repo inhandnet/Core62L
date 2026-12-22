@@ -9,7 +9,7 @@ version=${1:?}
 if state=$(gh release view "$version" --json isDraft --jq .isDraft 2>/dev/null); then
     [[ $state == true ]] || { echo 'This version is already public.' >&2; exit 1; }
 else
-    gh release create "$version" --verify-tag --draft --title "Core62L SDK $version" \
+    gh release create "$version" --verify-tag --draft --title "$version" \
         --notes-file dist/release-body.md
 fi
 mapfile -t names < <(cut -c67- dist/SHA256SUMS)

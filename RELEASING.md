@@ -10,7 +10,7 @@ GitHub Actions builds every release from source. Only the release owner can crea
 
    ```bash
    git fetch origin master --tags
-   git tag -a V1.0.1 origin/master -m "Core62L SDK V1.0.1"
+   git tag -a V1.0.1 origin/master -m "V1.0.1"
    git push origin V1.0.1
    ```
 
