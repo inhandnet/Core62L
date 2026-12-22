@@ -92,8 +92,8 @@ def verify(d):
         need((d/"TEST-ONLY").is_file(), "TI development profile requires TEST-ONLY")
         need(not os.environ.get("FACTORY_RECORD"), "factory data forbidden with TI development keys")
         if "VER" in os.environ:
-            need(re.fullmatch(r"V[0-9]+\.[0-9]+\.[0-9]+-dev[0-9]+", os.environ["VER"]),
-                 "TI development keys require Vx.y.z-devN")
+            need(re.fullmatch(r"V[0-9]+\.[0-9]+\.[0-9]+(-dev[0-9]+)?", os.environ["VER"]),
+                 "TI development keys require Vx.y.z or Vx.y.z-devN")
     seen=set()
     for name in signing_pairs(d):
         p = d/name
@@ -220,7 +220,7 @@ def main():
         print(fit_name(d))
         return
     if ti_profile(d):
-        print("TI custMpk public development profile. No production, provisioning or release use.")
+        print("TI custMpk public key, SDK default. No production or provisioning use.")
     if a.action=="render":
         need(a.output is not None, "--output is required")
         policy(d,a.policy,a.output)

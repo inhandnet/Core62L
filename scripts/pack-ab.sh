@@ -52,6 +52,6 @@ mv "$sd" "$PACKAGE/installer.img"
 ROOT_IMAGE="$root" bash scripts/bundle-ab.sh "$ota"
 (cd "$PACKAGE/images" && sha256sum -- *.img *.img.xz *.raucb > SHA256SUMS)
 if [[ $fit_label == custMpk ]]; then
-    echo 'TI PUBLIC DEVELOPMENT KEY. Never provision, release or distribute as production firmware.' > "$PACKAGE/TI-DEVELOPMENT.txt"
+    echo 'SDK image signed with the public TI custMpk key. Not for production or provisioning. Replace the keys for products.' > "$PACKAGE/TI-DEVELOPMENT.txt"
 fi
 echo "Local A/B images only. Hardware verification and release approval pending." > "$PACKAGE/PENDING-VALIDATION.txt"

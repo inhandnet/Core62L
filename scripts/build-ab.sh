@@ -9,11 +9,12 @@ mode=${1:-full}
 [[ $mode == full || $mode == images ]] || { echo "usage: $0 [full|images]" >&2; exit 2; }
 OUT=$(realpath -m "$OUT")
 BASE=$(realpath -e "$BASE")
-# Only numbered local development builds may default to public TI fixtures.
+# SDK versions and numbered development builds default to the public TI key.
+# Provisioning always needs explicit private credentials.
 # An explicitly supplied (including empty) directory never falls back.
 if [[ ! -v KEYS ]]; then
-    [[ $VER =~ ^V[0-9]+\.[0-9]+\.[0-9]+-dev[0-9]+$ && -z ${FACTORY_RECORD:-} ]] ||
-        { echo "Set external KEYS for non-development builds" >&2; exit 2; }
+    [[ $VER =~ ^V[0-9]+\.[0-9]+\.[0-9]+(-dev[0-9]+)?$ && -z ${FACTORY_RECORD:-} ]] ||
+        { echo "Set external KEYS for provisioning or custom version suffixes" >&2; exit 2; }
     KEYS="${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev"
     if [[ ! -e $KEYS && ! -L $KEYS ]]; then
         python3 -IB scripts/sdk-security.py init-dev --keys "$KEYS"
