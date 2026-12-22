@@ -448,7 +448,7 @@ Kernel messages and service status remain visible on the serial console. These m
 | Message | Meaning and action |
 | --- | --- |
 | `low voltage detected, date/time is not reliable until set` | The RTC lost power or was never set. Connect to the network and wait for time synchronization. If the message returns after a power cycle, check the RTC backup supply. |
-| `Use random MAC address` | The board has no factory identity record, so its Ethernet addresses are random. |
+| `Use random MAC address` | The board has no factory identity record. The first Ethernet port uses the address stored in the SoC. The second port gets a random address at each boot. |
 | `Fixed dependency cycle(s)` | Information only. The kernel resolved references between display devices. |
 
 To check the clock, run `date -u` and `chronyc tracking`.
