@@ -1,0 +1,28 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: Apache-2.0
+# exitrd /shutdown: run by systemd-shutdown with the verb as $1
+# after switching to /run/initramfs, the old root being at /oldroot. Unmount it
+# deepest first so that the overlay releases userdata (clean ext4 unmount) and
+# the erofs lower, then sync and reboot or power off; never stop on errors.
+/bin/busybox --install -s /bin
+export PATH=/bin
+mkdir -p /proc /dev
+[ -e /proc/mounts ] || mount -t proc proc /proc
+[ -e /dev/kmsg ] || mount -t devtmpfs devtmpfs /dev
+
+i=0
+while grep -q ' /oldroot' /proc/mounts && [ "$i" -lt 3 ]; do
+	for m in $(awk '$2 ~ /^\/oldroot(\/|$)/ { print $2 }' /proc/mounts | sort -r); do
+		umount "$m" 2>/dev/null
+	done
+	i=$((i + 1))
+done
+if grep -q ' /oldroot' /proc/mounts; then
+	echo "<4>core62l-exitrd: still mounted: $(awk '$2 ~ /^\/oldroot/ { printf "%s ", $2 }' /proc/mounts)" > /dev/kmsg
+fi
+sync
+case "$1" in
+poweroff) poweroff -f ;;
+halt) halt -f ;;
+*) reboot -f ;;
+esac

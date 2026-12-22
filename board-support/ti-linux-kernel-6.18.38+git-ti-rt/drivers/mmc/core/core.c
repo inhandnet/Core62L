@@ -1126,8 +1126,13 @@ u32 mmc_select_voltage(struct mmc_host *host, u32 ocr)
 	 * support.
 	 */
 	if (ocr & 0x7F) {
-		dev_warn(mmc_dev(host),
-		"card claims to support voltages below defined range\n");
+		/* Reserved bits are masked. Nothing to act on for a soldered module. */
+		if (mmc_card_is_removable(host))
+			dev_warn(mmc_dev(host),
+				 "card claims to support voltages below defined range\n");
+		else
+			dev_dbg(mmc_dev(host),
+				"card claims to support voltages below defined range\n");
 		ocr &= ~0x7F;
 	}
 

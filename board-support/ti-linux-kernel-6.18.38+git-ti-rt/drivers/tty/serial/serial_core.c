@@ -2025,6 +2025,13 @@ static void uart_line_info(struct seq_file *m, struct uart_state *state)
 	}
 
 	if (capable(CAP_SYS_ADMIN)) {
+		/*
+		 * Resume the controller before taking the port lock. Its resume
+		 * callback may take the same lock to restore lost registers, so
+		 * get_mctrl() must not be the one to wake it up.
+		 */
+		if (uport->dev)
+			pm_runtime_get_sync(uport->dev);
 		pm_state = state->pm_state;
 		if (pm_state != UART_PM_STATE_ON)
 			uart_change_pm(state, UART_PM_STATE_ON);
@@ -2032,6 +2039,8 @@ static void uart_line_info(struct seq_file *m, struct uart_state *state)
 			status = uport->ops->get_mctrl(uport);
 		if (pm_state != UART_PM_STATE_ON)
 			uart_change_pm(state, pm_state);
+		if (uport->dev)
+			pm_runtime_put(uport->dev);
 
 		seq_printf(m, " tx:%u rx:%u",
 				uport->icount.tx, uport->icount.rx);

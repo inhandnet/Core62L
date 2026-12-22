@@ -95,6 +95,66 @@ int main(void) {
 }
 """)
 
+    def test_uart_statistics_resume_before_lock(self):
+        path = BOARD / "ti-linux-kernel-6.18.38+git-ti-rt/drivers/tty/serial/serial_core.c"
+        text = path.read_text()
+        begin = text.index("	if (capable(CAP_SYS_ADMIN)) {\n", text.index("static void uart_line_info("))
+        end = text.index('		seq_printf(m, " tx:%u rx:%u"', begin)
+        run_c("""
+#define CAP_SYS_ADMIN 0
+#define capable(x) 1
+#define UART_PM_STATE_ON 0
+struct device { int refs, active; };
+struct uart_port;
+struct uart_ops { unsigned (*get_mctrl)(struct uart_port *); };
+struct uart_port { struct device *dev; const struct uart_ops *ops; };
+struct uart_state { int pm_state; };
+static int locked, resumes;
+/* The resume callback restores registers under the port lock. */
+static int pm_runtime_get_sync(struct device *d) {
+    assert(d);
+    if (!d->refs++ && !d->active) { assert(!locked); d->active = 1; resumes++; }
+    return 0;
+}
+static int pm_runtime_put(struct device *d) {
+    assert(d && d->refs > 0 && !locked);
+    if (!--d->refs) d->active = 0;
+    return 0;
+}
+static struct uart_port *current_port;
+static void uart_change_pm(struct uart_state *s, int state) {
+    if (current_port->dev) {
+        pm_runtime_get_sync(current_port->dev);
+        pm_runtime_put(current_port->dev);
+    }
+    s->pm_state = state;
+}
+static unsigned get_mctrl(struct uart_port *p) {
+    assert(locked);
+    if (p->dev) { pm_runtime_get_sync(p->dev); p->dev->refs--; }
+    return 5;
+}
+#define scoped_guard(kind, port) for (locked = 1; locked; locked = 0)
+static unsigned check(struct uart_state *state, struct uart_port *uport) {
+    unsigned status = 0;
+    int pm_state;
+    current_port = uport;
+""" + text[begin:end] + """
+    }
+    return status;
+}
+int main(void) {
+    static const struct uart_ops ops = { get_mctrl };
+    struct device dev = {0};
+    struct uart_port port = { &dev, &ops }, legacy = { 0, &ops };
+    struct uart_state closed = { 3 }, open = { UART_PM_STATE_ON };
+    assert(check(&closed, &port) == 5 && resumes == 1);
+    assert(closed.pm_state == 3 && !dev.refs && !dev.active);
+    assert(check(&open, &port) == 5 && resumes == 2 && !dev.refs);
+    assert(check(&closed, &legacy) == 5 && resumes == 2);
+}
+""")
+
     def test_uart_service_policy(self):
         etc = ROOT / "filesystem/overlay/etc/systemd"
         units = etc / "system"
@@ -103,6 +163,8 @@ int main(void) {
                      "TTYRows=24", "TTYColumns=80", "PrivateMounts=yes"):
             self.assertIn(line, unit.splitlines())
         self.assertNotIn("udev-trigger", unit)
+        self.assertIn("OnSuccess=core62l-handover.service", unit.splitlines())
+        self.assertNotIn("RemainAfterExit", unit)
         self.assertNotIn("network.target", (units / "systemd-user-sessions.service").read_text())
         self.assertIn("Type=simple", (units / "serial-getty@ttyS0.service.d/20-core62l-console.conf").read_text())
         self.assertIn("LogLevel=notice", (etc / "system.conf.d/60-core62l-console.conf").read_text())

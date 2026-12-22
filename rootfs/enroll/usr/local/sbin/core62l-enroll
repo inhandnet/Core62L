@@ -245,7 +245,10 @@ main() {
         fail 'Cannot select normal boot.'
     fi
     sync
-    systemctl --no-block reboot
+    # core62l-handover.service starts the normal system once this service has
+    # exited and released the serial console. No restart is needed.
+    printf '\nSetup complete. Starting the system, then log in as %s.\n' \
+        "$(< /var/lib/core62l-enroll/ready)"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

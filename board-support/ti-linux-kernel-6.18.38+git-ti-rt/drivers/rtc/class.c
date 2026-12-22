@@ -65,8 +65,13 @@ static void rtc_hctosys(struct rtc_device *rtc)
 
 	err = rtc_read_time(rtc, &tm);
 	if (err) {
-		dev_err(rtc->dev.parent,
-			"hctosys: unable to read the hardware clock\n");
+		/* The driver reports an unset clock. Keep real read errors. */
+		if (err == -EINVAL)
+			dev_dbg(rtc->dev.parent,
+				"hctosys: hardware clock is not set\n");
+		else
+			dev_err(rtc->dev.parent,
+				"hctosys: unable to read the hardware clock\n");
 		goto err_read;
 	}
 

@@ -156,8 +156,9 @@ static int pcf8563_rtc_read_time(struct device *dev, struct rtc_time *tm)
 		return err;
 
 	if (buf[PCF8563_REG_SC] & PCF8563_SC_LV) {
-		dev_err(dev,
-			"low voltage detected, date/time is not reliable.\n");
+		/* Persists until the clock is set. Report it once per boot. */
+		dev_warn_once(dev,
+			      "low voltage detected, date/time is not reliable until set.\n");
 		return -EINVAL;
 	}
 

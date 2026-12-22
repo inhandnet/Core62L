@@ -7,10 +7,10 @@ After=sysinit.target local-fs.target systemd-random-seed.service core62l-grow.se
 RequiresMountsFor=/boot/firmware /etc /home /var/lib
 Conflicts=shutdown.target
 Before=shutdown.target
+OnSuccess=core62l-handover.service
 
 [Service]
 Type=oneshot
-RemainAfterExit=yes
 TimeoutStartSec=infinity
 UMask=0077
 StandardInput=tty

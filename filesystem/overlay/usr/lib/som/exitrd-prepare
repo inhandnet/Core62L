@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Prepare the exitrd at shutdown. The overlay root holds
+# userdata (upper) and the erofs on dm-verity (lower); only a process outside
+# the old root can release them. systemd-shutdown switches to /run/initramfs
+# and runs /shutdown when it exists. Nothing stays in RAM during normal
+# operation; without a complete exitrd the usual shutdown path applies.
+set -eu
+d=/run/initramfs
+rm -rf "$d"
+mkdir -p "$d/bin" "$d/dev" "$d/proc" "$d/sys" "$d/run" "$d/oldroot"
+cp /usr/bin/busybox "$d/bin/busybox"
+cp /usr/lib/som/exitrd-shutdown "$d/shutdown.new"
+chmod 0755 "$d/bin/busybox" "$d/shutdown.new"
+mv "$d/shutdown.new" "$d/shutdown"

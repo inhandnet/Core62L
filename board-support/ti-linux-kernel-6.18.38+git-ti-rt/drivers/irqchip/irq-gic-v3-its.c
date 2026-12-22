@@ -2532,7 +2532,7 @@ static bool its_parse_indirect_baser(struct its_node *its,
 	if (new_order > MAX_PAGE_ORDER) {
 		new_order = MAX_PAGE_ORDER;
 		ids = ilog2(PAGE_ORDER_TO_SIZE(new_order) / (int)esz);
-		pr_warn("ITS@%pa: %s Table too large, reduce ids %llu->%u\n",
+		pr_info("ITS@%pa: %s Table too large, reduce ids %llu->%u\n",
 			&its->phys_base, its_base_type_string[type],
 			device_ids(its), ids);
 	}
