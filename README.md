@@ -551,6 +551,24 @@ keys and the example development version out of production and release workflows
 
 ### Check both boot paths on the EVM
 
+**The installer automatically erases and rewrites the eMMC user area.** Back up
+any data you need and confirm that the device can be erased before proceeding.
+These steps apply only to the Core62L-EVM V1.0 with a 2×20 J10 header and default
+eMMC boot. Check the carrier schematic first if the revision, header or pin 1
+marking differs.
+
+1. Disconnect power. Count from the pins 1 and 2 end of J10. Place a jumper across
+   the 15th pair, **29–30**, to set BOOTMODE[9] high. Leave other jumpers in place.
+   Insert the SDFLASH card and power up.
+2. Look for `Trying to boot from MMC2`, `startup: boot medium SD card (mmc1)`
+   and `SDFLASH card; starting the flasher` in that order. If you see `MMC1`
+   and `eMMC (mmc0)`, the board loaded its onboard bootloader. Check the version
+   and boot selection. Keep power connected throughout writing and verification.
+3. Wait for `done:` and `written to the eMMC`. Disconnect power before removing
+   the card and restoring the original jumper settings. Removing the card while
+   powered triggers a restart. Power up again and check for
+   `startup: boot medium eMMC (mmc0)` and the new version.
+
 SDFLASH selects `conf-core` and reports `InHand Core62L (core only)`. After installation
 and card removal, `conf-evm` loads the full carrier tree and reports `InHand Core62L on Core62L-EVM`.
 Both use the [core board definition](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtsi).

@@ -501,6 +501,18 @@ SPL 与内核及安装器 FIT 签名、dm-verity、RAUC 签名及实际解包内
 
 ### 在 EVM 上核对两种启动路径
 
+**安装器会自动清除并重写 eMMC 用户区。** 先备份需要保留的数据，确认可以清除后再操作。
+以下跳线位置仅适用于默认从 eMMC 启动、J10 为 2×20 排针的 Core62L-EVM V1.0。
+若底板版本、排针或 1 脚标记不符，请先核对对应底板原理图。
+
+1. 完全断电。从 J10 的 1、2 脚一端数，第 15 对是 **29–30**。用跳帽横跨这一对
+   （BOOTMODE[9] 置 1），保留其余跳线，插入 SDFLASH 卡再上电。
+2. 串口应依次出现 `Trying to boot from MMC2`、`startup: boot medium SD card (mmc1)`
+   和 `SDFLASH card; starting the flasher`。若显示 `MMC1` 和 `eMMC (mmc0)`，
+   说明加载的是板上的启动器。先核对版本和启动选择。写入和校验期间保持供电。
+3. 等到 `done:` 且提示 `written to the eMMC` 后，先断电，再拔卡并恢复原跳线。
+   带电拔卡会触发重启。重新上电，核对 `startup: boot medium eMMC (mmc0)` 和新版本。
+
 SDFLASH 采用 `conf-core`，串口型号应为 `InHand Core62L (core only)`，只使用刷机所需的核心板资源。
 安装完成并拔卡后，系统由 `conf-evm` 加载完整底板设备树，型号应为 `InHand Core62L on Core62L-EVM`。
 两者共用 [核心板配置](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtsi)。
