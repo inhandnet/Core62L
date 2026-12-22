@@ -101,6 +101,8 @@ printf 'SOM_PRODUCT=Core62L\nSOM_VERSION=%s\nSOM_BUILD_TIME=%s\nSOM_LAYOUT=ab1\n
 # systemd uses the file's mtime as a minimum clock when the RTC is invalid.
 install -m644 /dev/null "$root/usr/lib/clock-epoch"
 touch -d "@$EPOCH" "$root/usr/lib/clock-epoch"
+# This log only names the temporary build directory.
+rm -f "$root/var/log/alternatives.log"
 dpkg-query --admindir="$root/var/lib/dpkg" -W -f '${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > "$OUT.packages.tsv"
 SLOT_BYTES=$(python3 -IB -c 'import tomllib; print(tomllib.load(open("layout/layout.toml","rb"))["partitions"]["rootfs_a"][1]*1048576)')
 BLOCK=4096

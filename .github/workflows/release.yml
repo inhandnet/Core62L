@@ -1,12 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Check release tag
+name: Release image
 "on":
   push:
     tags: ['V*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version. Builds and checks only, never publishes.
+        required: true
+        type: string
 permissions:
   contents: read
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  cancel-in-progress: false
+env:
+  VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
 jobs:
-  tag:
+  validate:
     if: github.repository == 'inhandnet/Core62L' && github.actor_id == '49704703' && github.triggering_actor == github.actor
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -19,17 +30,56 @@ jobs:
           sparse-checkout: |
             .github
             scripts
-      - name: Check source and generate release notes
-        env:
-          VERSION: ${{ github.ref_name }}
+      - name: Check the version, source and changelog
         run: |
           sudo apt-get update -q
           sudo apt-get install -y python3-yaml
-          /usr/bin/python3 -B scripts/release_gate.py tag
-          /usr/bin/python3 -B scripts/changelog.py --version "$VERSION" --output "$RUNNER_TEMP/notes"
+          /usr/bin/python3 -B scripts/release.py event
+  build:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare the build host
+        run: bash scripts/ci-prepare-host.sh
+      - name: Build, check and collect the release files
+        run: bash scripts/ci-build-release.sh "$VERSION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          path: ${{ runner.temp }}/notes/
-          name: version-notes
-          if-no-files-found: error
+          name: release-${{ env.VERSION }}
+          path: dist/
+          compression-level: 0
           retention-days: 7
+          if-no-files-found: error
+  draft:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-${{ env.VERSION }}
+          path: dist/
+      - name: Upload and compare the draft files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y python3-yaml
+          bash scripts/publish-release.sh "$VERSION"

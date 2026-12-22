@@ -130,15 +130,15 @@ Run all commands below from the repository root unless noted otherwise.
 
 ### 2.3 Install Host Packages
 
-Review the script before running it, then add the tools needed for the firmware images:
+Review the package script before running it. The second script builds the RAUC 1.13 host tool used for update bundles:
 
 ```bash
 cat scripts/ci-prepare-host.sh
 bash scripts/ci-prepare-host.sh
-sudo apt-get install erofs-utils cryptsetup-bin gdisk lz4 zstd squashfs-tools gnupg
+export RAUC=$(bash scripts/setup-rauc.sh "$PWD/out/rauc")
 ```
 
-The firmware build also needs a host RAUC with verity support. Version 1.13 has been tested. Set `RAUC` to its path if it is not in `PATH`.
+To reuse RAUC in a new terminal, run `export RAUC="$PWD/out/rauc/bin/rauc"`.
 
 ### 2.4 Toolchain
 
@@ -163,7 +163,14 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 
 ### 2.5 Base Root Filesystem
 
-The firmware build needs a Debian 13 arm64 base archive matching [base.sha256](filesystem/debian/base.sha256). The archive is not stored in this repository. To create a replacement, review the [package list](filesystem/debian/packages.list) and [build script](filesystem/debian/build.sh), then run the script on an isolated host with network access, `mmdebstrap` and AArch64 QEMU binfmt:
+The Debian 13 arm64 base archive `filesystem/debian/debian13-arm64-base.tar.zst` is stored with Git LFS. Download it after cloning:
+
+```bash
+git lfs install
+git lfs pull
+```
+
+To use other packages, edit the [package list](filesystem/debian/packages.list) and run the [build script](filesystem/debian/build.sh) on an isolated host with network access, `mmdebstrap` and AArch64 QEMU binfmt. Then set `BASE` to the new archive:
 
 ```bash
 sudo bash filesystem/debian/build.sh "$HOME/som-inputs/new-base.tar.zst"
@@ -300,8 +307,8 @@ Use a new `OUT` for every full build:
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
-export BASE="$HOME/som-inputs/base.tar.zst"
-unset KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
+export RAUC="$PWD/out/rauc/bin/rauc"
+unset BASE KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
 export OUT="$HOME/som-build-01"
 export VER=V1.0.0 JOBS=4
 bash scripts/build-ab.sh
@@ -511,7 +518,6 @@ python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 | `fit/som.key`, `fit/som.crt` | System and installer FIT. Use a separate RSA-4096 pair. |
 | `optee/ta-public.pem` | OP-TEE trusted application public key. RSA-3072 or 4096, exponent 65537. |
 | `ota/signer.key`, `ota/signer.crt`, `ota/keyring.pem` | RAUC signing key, certificate and trusted certificates |
-| `release/signer.txt`, `release/som.gpg` | Optional release signing fingerprint and public keyring |
 
 Use different keys for each purpose. Set the directory mode to 0700 and private key modes to 0600 or 0400. Never upload private keys, factory records or a full output directory.
 
@@ -519,7 +525,6 @@ The [sdk-security.py](scripts/sdk-security.py) tool also provides:
 
 - `init-dev`: create a separate TI development profile. It uses `fit/custMpk.key` and `fit/custMpk.crt`.
 - `init-test`: create independent 30-day test credentials.
-- `export-release-trust`: export public release keys for review.
 
 ### 9.3 Replace Keys on Deployed Systems
 
@@ -634,8 +639,8 @@ cat out/notes/CHANGELOG.zh.md
 | Workflow | Purpose |
 | --- | --- |
 | [CI](.github/workflows/ci.yml) | Checks commits, runs tests, previews changelogs and builds the components. The optional image job does not upload an image. |
-| [Release](.github/workflows/release.yml) | Checks an approved version tag and generates both changelogs. |
-| [Publish](.github/workflows/publish-validated.yml) | Verifies an approved draft. Publishing requires an explicit request. |
+| [Release image](.github/workflows/release.yml) | Builds a version tag from source, generates both changelogs and uploads a draft. A manual run only builds a candidate. |
+| [Publish validated release](.github/workflows/publish-validated.yml) | Publishes a draft after its image passed a board test. |
 
 Use an English conventional commit title, such as `fix(boot): check the module identity`. A passing CI run does not authorize a release.
 
