@@ -4,11 +4,16 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-: "${OUT:?new component directory}" "${BASE:?ARM64 base archive}" "${VER:?version}"
+BASE=${BASE:-filesystem/debian/debian13-arm64-base.tar.zst}
+: "${OUT:?new component directory}" "${VER:?version}"
 mode=${1:-full}
 [[ $mode == full || $mode == images ]] || { echo "usage: $0 [full|images]" >&2; exit 2; }
 OUT=$(realpath -m "$OUT")
 BASE=$(realpath -e "$BASE")
+if head -c 40 "$BASE" | grep -aq "^version https://git-lfs"; then
+    echo "Run git lfs pull to download the base archive" >&2
+    exit 1
+fi
 # SDK versions and numbered development builds default to the public TI key.
 # Provisioning always needs explicit private credentials.
 # An explicitly supplied (including empty) directory never falls back.

@@ -1,0 +1,2 @@
+# The base root filesystem is large.
+filesystem/debian/*.tar.zst filter=lfs diff=lfs merge=lfs -text

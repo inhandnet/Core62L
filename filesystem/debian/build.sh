@@ -54,7 +54,7 @@ mmdebstrap \
   --include="$PKGS" \
   --customize-hook="install -m 0644 -o root -g root $HERE/pam-configs/som-faillock-preauth $HERE/pam-configs/som-faillock \"\$1/usr/share/pam-configs/\"" \
   --customize-hook='chroot "$1" env DEBIAN_FRONTEND=noninteractive pam-auth-update --enable som-faillock-preauth som-faillock' \
-  --customize-hook='rm -f "$1/etc/resolv.conf"' \
+  --customize-hook='rm -f "$1"/etc/resolv.conf "$1"/etc/ssh/ssh_host_* "$1"/var/lib/systemd/random-seed; echo localhost > "$1/etc/hostname"' \
   "$SUITE" "$OUT" \
   "deb $MIRROR $SUITE main non-free-firmware" \
   "deb $MIRROR $SUITE-updates main non-free-firmware" \

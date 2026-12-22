@@ -174,30 +174,10 @@ def policy(d,conf,out):
     put(e/"som/security.toml",conf.read_text())
     print("PASS policy and public trust prepared, provisioning="+str(allow))
 
-def export_trust(d, dest):
-    """Prepare public GPG verification files only. The signing machine stays separate."""
-    fingerprint=(d/"release/signer.txt").read_text(encoding="ascii").strip()
-    need(re.fullmatch("[A-F0-9]{40}",fingerprint), "expected full OpenPGP signing fingerprint")
-    ring=d/"release/som.gpg"
-    with tempfile.TemporaryDirectory() as home:
-        args=["gpg","--homedir",home,"--no-options","--batch","--no-tty","--no-auto-key-retrieve"]
-        packets=sp.check_output(args+["--list-packets",ring],stderr=sp.DEVNULL)
-        need(b":secret" not in packets, "public release key only")
-        info=sp.check_output(args+["--with-colons","--show-keys",ring],stderr=sp.DEVNULL,text=True)
-        pubs=[x for x in info.splitlines() if x.startswith("pub:")]
-        records=[x.split(":") for x in info.splitlines()]
-        need(len(pubs)==1 and any(i and row[0]=="fpr" and row[9]==fingerprint and
-             records[i-1][0] in ("pub","sub") and records[i-1][1] not in ("e","r","d") and
-             "s" in records[i-1][11] for i,row in enumerate(records)), "wrong or inactive signing key")
-    dest.mkdir(parents=True,exist_ok=False)
-    put(dest/"signer.txt", fingerprint+"\n")
-    shutil.copyfile(ring,dest/"som.gpg")
-    print("PASS public release trust staged for review")
-
 def main():
     os.umask(0o077)
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action", choices=("init-dev","init-test","check","fit-name","render","export-release-trust"))
+    ap.add_argument("action", choices=("init-dev","init-test","check","fit-name","render"))
     ap.add_argument("--keys", required=True, type=Path)
     ap.add_argument("--policy", type=Path, default=ROOT/"configs/security.toml")
     ap.add_argument("--output",type=Path)
@@ -208,11 +188,6 @@ def main():
     need(not d.is_relative_to(ROOT), "keys must stay outside the source tree")
     if a.action=="init-dev":
         init_ti(d,a.ta_public)
-    if a.action=="export-release-trust":
-        need(not ti_profile(d), "release credentials must be separate from TI development")
-        need(a.output is not None, "--output is required")
-        export_trust(d,a.output)
-        return
     if a.action=="init-test":
         disposable(d)
     verify(d)

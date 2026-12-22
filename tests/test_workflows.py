@@ -14,7 +14,7 @@ class Workflows(unittest.TestCase):
         self.files = {f.stem: yaml.safe_load(f.read_text(encoding="utf-8"))
                       for f in WORKFLOWS.glob("*.y*ml")}
 
-    def test_only_manual_publish_has_write(self):
+    def test_write_access(self):
         writes = []
         for name, config in self.files.items():
             self.assertEqual(config['permissions'], {'contents': 'read'})
@@ -24,23 +24,34 @@ class Workflows(unittest.TestCase):
                 if rights != {'contents': 'read'}:
                     self.assertEqual(rights, {'contents': 'write'})
                     writes.append((name, job))
-        self.assertEqual(writes, [('publish-validated', 'publish')])
+        self.assertEqual(sorted(writes), [('publish-validated', 'publish'), ('release', 'draft')])
 
-    def test_draft_intent_and_mode(self):
+    def test_release_stages(self):
+        cfg = self.files['release']
+        jobs = cfg['jobs']
+        self.assertEqual(cfg['on']['push'], {'tags': ['V*']})
+        self.assertIn('triggering_actor == github.actor', jobs['validate']['if'])
+        self.assertEqual((jobs['build']['needs'], jobs['draft']['needs']), ('validate', 'build'))
+        # A manual candidate build never reaches the draft job.
+        self.assertEqual(jobs['draft']['if'], "github.event_name == 'push'")
+        text = (WORKFLOWS / 'release.yml').read_text() + (ROOT / 'scripts/publish-release.sh').read_text()
+        self.assertNotIn('--draft=false', text)
+
+    def test_publish_needs_a_board_test(self):
         cfg = self.files['publish-validated']
         self.assertEqual(set(cfg['on']), {'workflow_dispatch'})
-        choice = cfg['on']['workflow_dispatch']['inputs']['publish']
-        self.assertEqual(choice['type'], 'boolean')
-        self.assertIs(choice['default'], False)
-        for job, flag, mode in [('review', 'false', 'verify'), ('publish', 'true', 'publish')]:
-            spec = cfg['jobs'][job]
-            for condition in ["github.ref == 'refs/heads/master'",
-                              "github.event_name == 'workflow_dispatch'",
-                              "github.run_attempt == 1", "github.triggering_actor == github.actor",
-                              "inputs.publish == " + flag]:
-                self.assertIn(condition, spec['if'])
-            steps = spec['steps']
-            self.assertTrue(steps[-1]['run'].endswith('scripts/release_gate.py ' + mode))
+        inputs = cfg['on']['workflow_dispatch']['inputs']
+        for name in ('version', 'image_sha256', 'tested'):
+            self.assertIs(inputs[name]['required'], True)
+        job = cfg['jobs']['publish']
+        for condition in ("github.ref == 'refs/heads/master'", "github.actor_id == '49704703'",
+                          "github.triggering_actor == github.actor"):
+            self.assertIn(condition, job['if'])
+        # Inputs reach the shell only through the environment.
+        for config in self.files.values():
+            for spec in config['jobs'].values():
+                for step in spec['steps']:
+                    self.assertNotIn('${{', step.get('run', ''))
 
     def test_ci_files_and_pr_head(self):
         ci = self.files['ci']

@@ -130,15 +130,15 @@ git config --local commit.template .github/commit-template.txt
 
 ### 2.3 安装主机依赖
 
-先审阅脚本再运行，然后安装固件镜像所需的工具：
+请先审阅软件包脚本再运行。第二个脚本编译制作升级包所需的 RAUC 1.13 主机工具：
 
 ```bash
 cat scripts/ci-prepare-host.sh
 bash scripts/ci-prepare-host.sh
-sudo apt-get install erofs-utils cryptsetup-bin gdisk lz4 zstd squashfs-tools gnupg
+export RAUC=$(bash scripts/setup-rauc.sh "$PWD/out/rauc")
 ```
 
-构建固件还需要支持 verity 的主机版 RAUC，已测试版本为 1.13。如果它不在 `PATH` 中，用 `RAUC` 指定路径。
+在新终端中复用 RAUC 时，运行 `export RAUC="$PWD/out/rauc/bin/rauc"`。
 
 ### 2.4 工具链
 
@@ -163,7 +163,14 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 
 ### 2.5 基础根文件系统
 
-构建固件需要与 [base.sha256](filesystem/debian/base.sha256) 匹配的 Debian 13 arm64 基础压缩包，仓库不包含该文件。需要重新制作时，先审阅[软件包清单](filesystem/debian/packages.list)和[构建脚本](filesystem/debian/build.sh)，再到能联网、装有 `mmdebstrap` 和 AArch64 QEMU binfmt 的隔离主机上运行：
+Debian 13 arm64 基础压缩包 `filesystem/debian/debian13-arm64-base.tar.zst` 使用 Git LFS 存储。克隆后下载：
+
+```bash
+git lfs install
+git lfs pull
+```
+
+需要更换软件包时，修改[软件包清单](filesystem/debian/packages.list)，再到能联网、装有 `mmdebstrap` 和 AArch64 QEMU binfmt 的隔离主机上运行[构建脚本](filesystem/debian/build.sh)，然后将 `BASE` 设为新压缩包的路径：
 
 ```bash
 sudo bash filesystem/debian/build.sh "$HOME/som-inputs/new-base.tar.zst"
@@ -300,8 +307,8 @@ SDK 默认使用 TI 公开的 `custMpk` 开发密钥签名。未设置 `KEYS` �
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
-export BASE="$HOME/som-inputs/base.tar.zst"
-unset KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
+export RAUC="$PWD/out/rauc/bin/rauc"
+unset BASE KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
 export OUT="$HOME/som-build-01"
 export VER=V1.0.0 JOBS=4
 bash scripts/build-ab.sh
@@ -511,7 +518,6 @@ python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 | `fit/som.key`、`fit/som.crt` | 系统和安装器 FIT，使用另一对 RSA-4096 密钥 |
 | `optee/ta-public.pem` | OP-TEE 可信应用公钥，RSA-3072 或 4096，指数 65537 |
 | `ota/signer.key`、`ota/signer.crt`、`ota/keyring.pem` | RAUC 签名密钥、证书和信任证书 |
-| `release/signer.txt`、`release/som.gpg` | 可选的发布签名指纹和公钥环 |
 
 不同用途使用不同密钥。目录权限设为 0700，私钥权限设为 0600 或 0400。不要上传私钥、工厂记录或整个输出目录。
 
@@ -519,7 +525,6 @@ python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 
 - `init-dev`：单独创建 TI 开发密钥目录，FIT 文件名为 `fit/custMpk.key` 和 `fit/custMpk.crt`。
 - `init-test`：创建有效期 30 天的独立测试凭据。
-- `export-release-trust`：导出供审阅的发布公钥。
 
 ### 9.3 更换存量设备的密钥
 
@@ -634,8 +639,8 @@ cat out/notes/CHANGELOG.zh.md
 | 流程 | 用途 |
 | --- | --- |
 | [CI](.github/workflows/ci.yml) | 检查提交、运行测试、预览变更记录并编译组件。可选的镜像任务不会上传镜像。 |
-| [Release](.github/workflows/release.yml) | 检查获批的版本标签，生成中英文变更记录。 |
-| [Publish](.github/workflows/publish-validated.yml) | 核验获批的草稿。只有明确选择发布时才会公开。 |
+| [Release image](.github/workflows/release.yml) | 从源码构建版本标签，生成中英文变更记录并上传草稿。手动运行时只构建候选镜像。 |
+| [Publish validated release](.github/workflows/publish-validated.yml) | 草稿镜像通过板测后公开发布。 |
 
 提交标题使用英文约定式格式，例如 `fix(boot): check the module identity`。CI 通过不代表可以发布。
 
