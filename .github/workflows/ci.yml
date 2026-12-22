@@ -38,6 +38,9 @@ jobs:
             scripts
             tests
             board-support/ti-u-boot-2026.01+git/board/ti/am62lx
+            board-support/ti-u-boot-2026.01+git/drivers/firmware/scmi
+            board-support/ti-linux-kernel-6.18.38+git-ti-rt/drivers/input/touchscreen
+            board-support/ti-linux-kernel-6.18.38+git-ti-rt/drivers/tty/serial
       - name: Install test dependencies
         run: |
           sudo apt-get update -q
