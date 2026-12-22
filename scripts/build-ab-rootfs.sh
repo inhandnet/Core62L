@@ -71,7 +71,9 @@ done
 # Installed tools stay available, but these units do not run at boot: periodic
 # sampling and maintenance, waiting for a network, log forwarding without a
 # server, and a login on the display. Docker starts on demand.
-sctl() { systemctl --root="$root" "$@"; }
+# systemctl would also run update-rc.d inside the target for units with an old init
+# script. That needs arm64 emulation, and systemd ignores those scripts anyway.
+sctl() { SYSTEMCTL_SKIP_SYSV=1 systemctl --root="$root" "$@"; }
 sctl disable sysstat.service rsyslog.service e2scrub_reap.service e2scrub_all.timer \
     apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer \
     docker.service containerd.service getty@tty1.service
