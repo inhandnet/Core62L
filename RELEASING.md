@@ -23,7 +23,7 @@ prerequisites for a release.
 
 ## Validate the exact image
 
-1. Follow the [candidate build procedure](README.md#image) on a clean,
+1. Follow the [candidate build procedure](README.md#113-build-a-versioned-candidate) on a clean,
    reviewed source commit. Keep the output outside the repository. Verify
    the candidate checksum, source identity and compatibility of the boot
    fixtures with the intended device. Do not use a development disk.

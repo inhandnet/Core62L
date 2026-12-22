@@ -1,75 +1,121 @@
-# Core62L BSP
+# Core62L SDK
 
-[English](README.md) · [版本与变更记录](https://github.com/inhandnet/Core62L/releases) · [参与开发](CONTRIBUTING.md) · [发布流程](RELEASING.md)
+映翰通 Core62L 核心板（SOM）和 Core62L-EVM 开发底板的板级支持包，采用 TI AM62L31 处理器。
 
-Core62L 是一款系统级模块（SOM）。Core62L-EVK 套件由 Core62L 核心板和
-Core62L-EVM 开发底板组成。当前开发目标为 TI AM62L31、1 GiB DDR4 和
-8 GB eMMC。硬件验证尚未完成，实验性双核配置不能证明 AM62L32 已适配。
+[English](README.md) · [下载与变更记录](https://github.com/inhandnet/Core62L/releases) · [参与开发](CONTRIBUTING.md) · [发布流程](RELEASING.md) · [安全问题反馈](SECURITY.md)
 
-本仓库维护板级源代码、构建与验证脚本、系统配置和发布流程。
-开发指南和产品资料由独立文档仓库维护。
+> **警告：** 插着验签通过的 SDFLASH 卡上电，会直接清除 eMMC 用户区，没有二次确认。操作前请先阅读[第 5 节](#5-构建与烧录固件)。
 
-> **需要生成 SDFLASH、eMMC BURN 和 RAUC OTA 时，直接阅读[第 12 节](#ab)。**
-> 该流程使用外置密钥和独立的 A/B 布局，板测尚未完成。**插着验签通过的刷机卡上电会自动清除 eMMC 用户区。**
-
-<a id="contents"></a>
+---
 
 ## 目录
 
-1. [仓库结构与构建路线](#overview)
-2. [主机环境与获取源码](#setup)
-3. [工具链与完整构建](#full)
-4. [分步编译 · TF-A 与 OP-TEE](#firmware)
-5. [U-Boot、SPL 与启动分区](#uboot)
-6. [Linux RT、设备树与模块](#kernel)
-7. [组件校验与排查](#verify)
-8. [Debian 13 开发镜像](#image)
-9. [SD 分区布局与写卡前核对](#partition)
-10. [首次启动与板级验证](#board)
-11. [本地检查、GitHub Actions 与正式发布](#ci)
-12. [Core62L-EVM 的 A/B 固件与安全配置](#ab)
+- [1. 概述](#1-概述)
+  - [1.1 组件](#11-组件)
+  - [1.2 目录结构](#12-目录结构)
+  - [1.3 版本号](#13-版本号)
+- [2. 环境搭建](#2-环境搭建)
+  - [2.1 主机系统要求](#21-主机系统要求)
+  - [2.2 克隆仓库](#22-克隆仓库)
+  - [2.3 安装主机依赖](#23-安装主机依赖)
+  - [2.4 工具链](#24-工具链)
+  - [2.5 基础根文件系统](#25-基础根文件系统)
+- [3. U-Boot 与启动固件](#3-u-boot-与启动固件)
+  - [3.1 相关文件](#31-相关文件)
+  - [3.2 编译启动固件](#32-编译启动固件)
+  - [3.3 编译产物](#33-编译产物)
+- [4. Linux 内核](#4-linux-内核)
+  - [4.1 相关文件](#41-相关文件)
+  - [4.2 编译内核与模块](#42-编译内核与模块)
+  - [4.3 检查设备树修改](#43-检查设备树修改)
+  - [4.4 校验组件](#44-校验组件)
+  - [4.5 不同改动的构建要求](#45-不同改动的构建要求)
+- [5. 构建与烧录固件](#5-构建与烧录固件)
+  - [5.1 构建固件](#51-构建固件)
+  - [5.2 构建产物](#52-构建产物)
+  - [5.3 制作 SDFLASH 卡](#53-制作-sdflash-卡)
+  - [5.4 已安装 A/B 启动器时烧录](#54-已安装-ab-启动器时烧录)
+  - [5.5 烧录空板或替换其他固件](#55-烧录空板或替换其他固件)
+  - [5.6 从旧启动器迁移](#56-从旧启动器迁移)
+- [6. 分区布局](#6-分区布局)
+- [7. 首次启动与登录](#7-首次启动与登录)
+  - [7.1 设置密码](#71-设置密码)
+  - [7.2 网络与状态命令](#72-网络与状态命令)
+  - [7.3 启动日志说明](#73-启动日志说明)
+- [8. 系统升级](#8-系统升级)
+- [9. 安全配置](#9-安全配置)
+  - [9.1 安全策略](#91-安全策略)
+  - [9.2 签名密钥](#92-签名密钥)
+  - [9.3 更换存量设备的密钥](#93-更换存量设备的密钥)
+  - [9.4 工厂锁定](#94-工厂锁定)
+- [10. 硬件参考](#10-硬件参考)
+- [11. 独立 SD 开发镜像](#11-独立-sd-开发镜像)
+  - [11.1 编译组件](#111-编译组件)
+  - [11.2 组装镜像](#112-组装镜像)
+  - [11.3 构建带版本的候选镜像](#113-构建带版本的候选镜像)
+- [12. 本地检查与发布](#12-本地检查与发布)
+- [13. 常见问题](#13-常见问题)
 
-<a id="overview"></a>
+---
 
-## 1. 仓库结构与构建路线
+## 1. 概述
 
-本 BSP 面向 Core62L 核心板及其配套底板。所有命令从仓库根目录运行。
-完整编译与分步编译是两条独立路线。请为每条路线使用独立的输出目录，
-后续核验及组装镜像始终引用同一套组件。
+Core62L-EVK 套件由 Core62L 核心板和 Core62L-EVM 开发底板组成。本 SDK 面向 AM62L31（单核 Arm Cortex-A53）、1 GiB DDR4 和 8 GB eMMC。实验性双核配置不能证明 AM62L32 已适配。
 
-| 目标 | 入口 | 结果 |
+正式版本的适用硬件、验证状态和校验值请查看 [Releases](https://github.com/inhandnet/Core62L/releases)。产品使用指南另行维护。
+
+### 1.1 组件
+
+- **启动固件**：TF-A 2.15、OP-TEE 4.10 和 U-Boot 2026.01，均从源码构建
+- **Linux 内核**：TI Linux RT 6.18.38 和 Core62L 设备树
+- **根文件系统**：Debian 13（arm64），支持 Wi-Fi、蓝牙、蜂窝网络、CAN、GPIO 和 Docker
+- **固件镜像**：SD 安装盘、eMMC 镜像和签名的 A/B 升级包
+- **安全功能**：启动链签名、dm-verity、可配置的登录策略和审计日志
+
+### 1.2 目录结构
+
+```
+Core62L/
+├── board-support/      # TF-A、OP-TEE、U-Boot、内核源码和 TI 固件
+├── configs/            # 内核配置片段和 security.toml
+├── filesystem/         # 基础软件包清单、系统文件、initramfs、SD 安装器
+├── layout/             # A/B 分区布局
+├── rootfs/             # 账号设置和独立 SD 镜像文件
+├── scripts/            # 构建、镜像、签名和检查入口
+├── tests/              # 主机端测试
+├── .github/workflows/  # CI 和发布检查
+└── .githooks/          # 提交信息检查
+```
+
+构建入口集中在 `scripts/`，本 SDK 没有顶层 Makefile。
+
+### 1.3 版本号
+
+| 项目 | 版本 | 查看位置 |
 | --- | --- | --- |
-| 一次编译启动链和内核 | [完整构建](#full) | 加载器、内核、设备树、模块和摘要 |
-| 快速核对设备树修改 | [Linux](#kernel) | 生成并检查 DTB |
-| 排查启动链的某个阶段 | [固件](#firmware) 和 [U-Boot](#uboot) | 各阶段有独立的中间文件 |
-| 组装开发镜像 | [SD 镜像](#image) | 另需与输入锁一致的 Debian 压缩包 |
-| 核对拟提交的修改 | [CI 与发布](#ci) | 测试、双语变更记录预览和构建检查 |
+| 固件 | `V1.0.0` | 文件名、`/etc/core62l-release` 或 `sudo core62lctl status` |
+| U-Boot | `2026.01-core62l-1.0.0` | 串口最先输出的几行 |
 
-本仓库构建的是开发件。使用硬件前请先到 [Releases](https://github.com/inhandnet/Core62L/releases)
-确认正式版本、硬件适用范围和校验清单。
+`VER` 设置固件版本。`LOADER_VERSION` 设置 U-Boot 版本后缀，默认为 `1.0.0`。使用 TI 公开开发密钥的本地构建带 `-devN` 后缀，例如 `V1.0.0-dev1`。
 
-### 脚本在哪里
+---
 
-TI SDK 中常见的 `bin/` 构建入口，在这里集中于 `scripts/`。工具链安装入口为
-[setup-toolchain.sh](scripts/setup-toolchain.sh)，统一构建入口为
-[build-bsp.sh](scripts/build-bsp.sh)。交叉编译器安装后的 `bin/` 存放可执行文件。
+## 2. 环境搭建
 
-| 目录 | 用途 |
+### 2.1 主机系统要求
+
+| 项目 | 要求 |
 | --- | --- |
-| [board-support](board-support/) | TI 源码、Core62L 板级差异和两件必需的 TI 固件 |
-| [configs](configs/) | 硬件和系统运行所需的内核配置片段 |
-| [rootfs](rootfs/) | Debian 输入锁、首次登记、网络和系统服务 |
-| [scripts](scripts/) | 工具链、交叉编译、镜像检查与发行验证 |
-| [tests](tests/) | 主机端测试，包含阻止错误发布的反例 |
-| [.github/workflows](.github/workflows/) | CI、版本标签检查、经批准的草稿发布 |
-| [.githooks](.githooks/) | 本地提交信息检查 |
+| 操作系统 | Ubuntu 24.04 LTS（x86_64） |
+| 文件系统 | 区分大小写，支持符号链接 |
+| 路径 | 源码、工具和输出路径不能有空格 |
+| 权限 | 使用普通用户构建。安装软件包和组装根文件系统时使用 sudo。 |
 
-<a id="setup"></a>
+使用 Bash 和系统自带的 Python，并退出 Python 虚拟环境。
 
-## 2. 主机环境与获取源码
+### 2.2 克隆仓库
 
-使用支持符号链接、区分大小写的 Linux 文件系统。源码、工具链和输出
-路径均不能有空格。制作变更记录时需要完整的 Git 历史和标签。
+生成变更记录需要完整的 Git 历史。
 
 ```bash
 git clone https://github.com/inhandnet/Core62L.git
@@ -78,32 +124,23 @@ git config --local core.hooksPath .githooks
 git config --local commit.template .github/commit-template.txt
 ```
 
-提交标题使用英文约定式格式，例如 `fix(boot): check the module identity`。
-建议在提交正文中使用模板里的双语摘要。PR 标题和每个提交都会在 CI 中检查。
+除非另有说明，以下命令均在仓库根目录运行。
 
-推荐使用独立的 Ubuntu 24.04 x86-64 环境。构建使用普通用户权限，
-主机依赖安装和第 12 节的根文件系统组装需要 sudo。先审阅安装内容，检查可用磁盘空间，
-为工具链、内核对象、临时文件与镜像预留空间。单个未压缩开发镜像为 2 GiB。
+### 2.3 安装主机依赖
+
+先审阅脚本再运行，然后安装固件镜像所需的工具：
 
 ```bash
-uname -m
-df -h .
-git status --short --branch
 cat scripts/ci-prepare-host.sh
 bash scripts/ci-prepare-host.sh
+sudo apt-get install erofs-utils cryptsetup-bin gdisk lz4 zstd squashfs-tools gnupg
 ```
 
-请先安装 Git 和 CA 证书再克隆。后续使用 Bash 和系统 Python，退出
-Python 虚拟环境，另为本地测试安装 GnuPG。执行以下各步骤时，
-请在第一条失败的命令处停下排查，避免误用上次构建的文件。
+构建固件还需要支持 verity 的主机版 RAUC，已测试版本为 1.13。如果它不在 `PATH` 中，用 `RAUC` 指定路径。
 
-<a id="full"></a>
+### 2.4 工具链
 
-## 3. 工具链与完整构建
-
-安装脚本校验 Arm GNU Toolchain 15.2.Rel1 AArch64 归档的 SHA-256，
-成功后输出编译器绝对路径。交叉编译前缀末尾需要保留连字符。
-以下命令请在同一终端依次执行。
+安装脚本会下载 Arm GNU Toolchain 15.2.Rel1 AArch64 版本并校验 SHA-256：
 
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -111,55 +148,51 @@ gcc=$(bash scripts/setup-toolchain.sh "$PWD/out/compiler")
 export CROSS_COMPILE="${gcc%gcc}"
 "${CROSS_COMPILE}gcc" -dumpmachine
 "${CROSS_COMPILE}gcc" -dumpfullversion
-export JOBS=4
-export OUT="$PWD/out/build-1"
-bash scripts/build-bsp.sh
-(cd "$OUT" && sha256sum --check --quiet components.sha256)
 ```
 
-预期目标为 `aarch64-none-linux-gnu`，编译器版本为 15.2.x。
-内存不足时降低 JOBS。脚本会拒绝覆盖旧构建，再次完整编译时请换用新的
-OUT 路径。重新打开终端后，可以直接复用已经装好的工具链。
+预期输出 `aarch64-none-linux-gnu` 和 15.2.x 版本。在新终端中复用已安装的编译器：
 
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
-"${CROSS_COMPILE}gcc" --version
 ```
 
-离线安装工具链时，把原始 Arm 归档的路径作为 `setup-toolchain.sh` 的第二个参数。
-离线编译启动链时，将 `CORE62L_FIXTURE_CACHE` 指向存有
-[开发测试输入](scripts/prepare-dev-inputs.sh) 的目录。
-联网时脚本从上游获取同样的三个文件。两种方式都按固定 SHA-256 校验。
-不要替换为个人或生产签名材料，不要将开发测试输入用作生产信任根，也不要上传整个输出目录。
+> **说明：** 离线安装时，把 Arm 原始压缩包路径作为 `setup-toolchain.sh` 的第二个参数。离线编译启动固件时，将 `CORE62L_FIXTURE_CACHE` 设为存放公开输入文件的目录，文件列表见 [prepare-dev-inputs.sh](scripts/prepare-dev-inputs.sh)。两者都会按固定摘要校验。
 
-| OUT 下的路径 | 用途 |
+### 2.5 基础根文件系统
+
+构建固件需要与 [base.sha256](filesystem/debian/base.sha256) 匹配的 Debian 13 arm64 基础压缩包，仓库不包含该文件。需要重新制作时，先审阅[软件包清单](filesystem/debian/packages.list)和[构建脚本](filesystem/debian/build.sh)，再到能联网、装有 `mmdebstrap` 和 AArch64 QEMU binfmt 的隔离主机上运行：
+
+```bash
+sudo bash filesystem/debian/build.sh "$HOME/core62l-inputs/new-base.tar.zst"
+```
+
+Debian 软件包会更新，新压缩包的摘要也会变化。更新 `base.sha256` 前，请检查其中的账号、权限、固件和许可证。不要只为通过校验而修改摘要。
+
+---
+
+## 3. U-Boot 与启动固件
+
+[第 5.1 节](#51-构建固件)的完整构建已包含这些步骤。本节用于单独检查启动固件的改动。
+
+### 3.1 相关文件
+
+| 文件 | 说明 |
 | --- | --- |
-| `boot/bl1.bin`、`boot/bl31.bin` | TF-A 固件 |
-| `boot/bl32.bin` | 从源码构建的 OP-TEE |
-| `boot/tiboot3.bin`、`boot/tispl.bin`、`boot/u-boot.img` | 启动分区文件 |
-| `linux/arch/arm64/boot/Image` | Linux RT 内核 |
-| `linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb` | Core62L 设备树 |
-| `linux/modules.order`、`linux/**/*.ko` | 内核模块清单及实际模块 |
-| `components.sha256` | 相对于 OUT 的组件与模块校验清单 |
+| `board-support/ti-u-boot-2026.01+git/configs/am62lx_evm_defconfig` | U-Boot 基础配置 |
+| `board-support/ti-u-boot-2026.01+git/board/ti/am62lx/` | Core62L 启动流程、模块身份和环境变量 |
+| `board-support/ti-u-boot-2026.01+git/arch/arm/dts/k3-am62l3-evm-u-boot.dtsi` | U-Boot 设备树补充 |
+| `board-support/trusted-firmware-a-2.15+git/` | TF-A，由 BL1 初始化 DDR |
+| `board-support/optee-os-4.10.0+git/` | OP-TEE 源码 |
+| `board-support/prebuilt-images/` | 两件固定摘要的 TI 固件 |
 
-### 改动后需要重新编译哪些部分
+为便于和上游对比，保留了 TI EVM 文件名。产物不适用于 TI 原厂评估板。
 
-| 改动 | 快速核对 | 组装新镜像前 |
-| --- | --- | --- |
-| 仅 Linux 设备树 | 执行第 6 节的 DTB 快速检查 | 编译完整内核和模块，再执行第 7 节 |
-| 内核源码或配置 | 同时构建内核和模块 | 检查生效的配置和模块集合 |
-| DDR 或启动固件 | 换新目录完整构建 | 重新核对启动文件、固件输入和内存范围 |
-| Debian 文件或服务 | 重新检查原有配套组件 | 组装新镜像，重新校验并单独板测 |
+> **说明：** TF-A 在 Linux 启动前初始化 DDR，其 DDR4 寄存器表只适用于 1 GiB 核心板。更换内存规格时，只改 Linux 内存节点无法完成适配。
 
-<a id="firmware"></a>
+### 3.2 编译启动固件
 
-## 4. 分步编译 · TF-A 与 OP-TEE
-
-如果完整构建已通过，可以直接跳到[组件校验](#verify)。单独排查问题时，
-先设置上一节的交叉编译前缀，再新建独立的分步编译目录。直至 Linux
-编译完成，请保持同一终端中的 OUT、JOBS 和 CROSS_COMPILE 不变。
-以下步骤与完整构建共用相同的脚本。
+按第 2.4 节设置工具链，并选择新的输出目录：
 
 ```bash
 export OUT="$PWD/out/steps-1"
@@ -168,69 +201,58 @@ mkdir -p "$OUT"
 bash scripts/prepare-dev-inputs.sh "$OUT/fixtures"
 bash scripts/build-atf.sh
 bash scripts/build-optee.sh
-ls -l "$OUT/boot"/bl{1,31,32}.bin
-```
-
-TF-A 的 BL1 在 Linux 读取设备树前初始化 DDR。当前包装头和 DDR4
-寄存器表与 1 GiB 配置绑定。更换内存规格时，仅修改 Linux 设备树不足以
-适配硬件。OP-TEE 构建会检查可执行架构、入口地址和镜像大小。
-后续启动文件组装还会比对 BL1、BL31 与 BL32 的实际内容。
-详见[上游基线及修改说明](VENDOR_BASELINE.md)。
-
-<a id="uboot"></a>
-
-## 5. U-Boot、SPL 与启动分区
-
-使用 TI U-Boot 树的 `am62lx_evm_defconfig` 作为入口。
-Core62L 适配集中在 `board/ti/am62lx/` 和相关设备树中。
-保留 TI 的 EVM 文件名并不代表产物可用于 TI 的原厂评估板。
-继续执行分步编译。
-
-```bash
 u="$PWD/board-support/ti-u-boot-2026.01+git"
 bash scripts/build-uboot.sh "$u" "$OUT/uboot" AM62L31
 /usr/bin/python3 -I scripts/check-uboot.py "$OUT/uboot" AM62L31
 bash scripts/build-boot.sh
-ls -l "$OUT/boot"/{tiboot3.bin,tispl.bin,u-boot.img}
 ```
 
-检查器会核对 SPL 与主 U-Boot 的设备树。Binman 将已校验组件和两件
-固定摘要的 TI 固件组装为启动文件。缺少输入、固件摘要错误或 FIT
-条目不符都会中止。更改 DDR、TF-A、OP-TEE、U-Boot 或固件后，
-请在新目录重跑启动链各步，避免混用不同硬件配置的文件。
+以上命令生成独立 SD 镜像使用的启动器。A/B 启动器使用 [build-ab-uboot.sh](scripts/build-ab-uboot.sh)，由完整固件构建流程打包。
 
-原始 SPL 和 U-Boot 分别保留在 `$OUT/uboot/spl/u-boot-spl.bin` 和
-`$OUT/uboot/u-boot.bin`。FAT 分区使用 `$OUT/boot` 下的三个组装文件。
-若启动中断，可根据串口最后出现的启动阶段核对下表。
+### 3.3 编译产物
 
-| 组装文件 | 主要输入 |
+| `$OUT/boot` 下的文件 | 说明 |
 | --- | --- |
-| `tiboot3.bin` | BL1, TI system firmware, 板级配置和证书 |
-| `tispl.bin` | BL31, BL32, SPL, TI system firmware, 板级配置和证书 |
-| `u-boot.img` | U-Boot, U-Boot 设备树和 FIT 摘要 |
+| `tiboot3.bin` | BL1、TI system firmware、板级配置和证书 |
+| `tispl.bin` | BL31、BL32、SPL、TI system firmware、板级配置和证书 |
+| `u-boot.img` | U-Boot、U-Boot 设备树和 FIT 摘要 |
 
-<a id="kernel"></a>
+---
 
-## 6. Linux RT、设备树与模块
+## 4. Linux 内核
 
-内核基于 TI Linux RT 6.18.38。按顺序应用 `defconfig`、
-`ti_arm64_prune.config`、`ti_rt.config`、
-[hardware.config](configs/hardware.config) 和 [runtime.config](configs/runtime.config)。
-脚本在 `olddefconfig` 后核对实际生效的配置。长期修改应进入对应配置片段，
-这样重新生成内核配置时不会丢失。
+### 4.1 相关文件
+
+设备树位于 `board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/`：
+
+| 文件 | 说明 |
+| --- | --- |
+| `k3-am62l3-core62l.dtsi` | 两份设备树共用的核心板硬件 |
+| `k3-am62l3-evm.dts` | 完整的 Core62L-EVM 设备树 |
+| `k3-am62l3-core62l.dts` | SD 安装器使用的核心板设备树 |
+
+构建时依次应用 `defconfig`、`ti_arm64_prune.config`、`ti_rt.config`、[hardware.config](configs/hardware.config) 和 [runtime.config](configs/runtime.config)。需要长期保留的配置改动应写入最后两个文件之一。
+
+### 4.2 编译内核与模块
+
+在第 3.2 节使用的终端中继续执行：
 
 ```bash
 bash scripts/build-linux.sh
 dtb="$OUT/linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb"
 /usr/bin/python3 -I scripts/check-linux.py "$dtb" AM62L31
 cat "$OUT/linux/include/config/kernel.release"
-wc -l "$OUT/linux/modules.order"
 ```
 
-如仅修改设备树，源文件为
-`board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-evm.dts`。
-可在子终端中执行下面的快速检查，原终端的完整构建路径不受影响。
-仅生成 DTB 时无法组装整盘镜像。
+| `$OUT/linux` 下的文件 | 说明 |
+| --- | --- |
+| `arch/arm64/boot/Image` | 内核镜像 |
+| `arch/arm64/boot/dts/ti/k3-am62l3-*.dtb` | Core62L 设备树 |
+| `modules.order`、`**/*.ko` | 模块清单和内核模块 |
+
+### 4.3 检查设备树修改
+
+以下命令只在单独目录中编译设备树，结果不能用于组装镜像。
 
 ```bash
 (
@@ -242,13 +264,7 @@ wc -l "$OUT/linux/modules.order"
 )
 ```
 
-<a id="verify"></a>
-
-## 7. 组件校验与排查
-
-请将 OUT 指向一套完整组件。校验脚本会比对模块清单和实际生成的模块，
-检查 U-Boot、内存范围和 Linux 设备树，并在输出目录生成相对路径的
-摘要清单。带 `--quiet` 的摘要校验在成功时没有输出，请确认退出码为 0。
+### 4.4 校验组件
 
 ```bash
 bash scripts/check-components.sh "$OUT"
@@ -256,27 +272,307 @@ bash scripts/check-components.sh "$OUT"
 /usr/bin/python3 -IB scripts/check_image.py --components "$OUT"
 ```
 
-| 现象 | 核查方法 |
+带 `--quiet` 的命令成功时没有输出，请确认退出码为 0。
+
+### 4.5 不同改动的构建要求
+
+| 改动类型 | 生成新固件所需步骤 |
 | --- | --- |
-| 编译器目录或输出目录已存在 | 复用现有工具链，完整构建时换一个新目录。 |
-| 目标架构不匹配 | 检查交叉编译前缀的绝对路径及末尾连字符。 |
-| 开发测试输入缺失或不匹配 | 检查网络或逐个核对缓存文件与脚本中的摘要。 |
-| 必需的内核选项缺失 | 检查配置片段及生成的 `linux/.config` 中对应选项的依赖。 |
-| 设备树或内存不匹配 | 确认 AM62L31 目标、DDR 表、启动链和内核来自同一配置。 |
-| 模块清单不一致 | 使用独立输出目录重新完成内核和模块构建。 |
-| 根文件系统下载或校验失败 | 对照输入锁检查附件名、构建输入标签、大小和摘要。 |
+| 设备树、内核源码或配置 | 换新 `OUT` 完整构建 |
+| DDR、TF-A、OP-TEE 或 U-Boot | 换新 `OUT` 完整构建 |
+| 启动器版本、TA 公钥、工厂锁定或分区布局 | 换新 `OUT` 完整构建 |
+| 系统文件、服务或 `security.toml` 策略 | 沿用 `OUT`，换新 `BUILD_DIR` 后执行 `build-ab.sh images` |
 
-<a id="image"></a>
+---
 
-## 8. Debian 13 开发镜像
+## 5. 构建与烧录固件
 
-[输入锁](rootfs/input.lock) 指定了 Debian 13 arm64 基础归档。
-脚本会核对文件名、大小、压缩前后的摘要及软件包清单。该归档单独提供。
-如果尚未取得匹配的文件，请停在组件校验阶段。不要用其他 Debian 归档
-代替，也不要为了让校验通过而修改输入锁。
+### 5.1 构建固件
 
-将 OUT 指向完整构建的组件目录，用实际路径替换下面的示例路径。
-以普通用户执行，选择尚不存在的镜像输出目录。
+未设置 `KEYS` 时，`-devN` 构建使用 TI 公开的 `custMpk` 开发密钥为启动链、FIT 镜像和 RAUC 签名。OP-TEE 可信应用使用独立密钥。开发密钥目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`。
+
+> **安全说明：** TI 开发私钥是公开的，无法证明固件由谁构建。仅限隔离的开发板使用，禁止用于生产、发布或烧写 eFuse。
+
+每次完整构建都使用新的 `OUT`：
+
+```bash
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
+export BASE="$HOME/core62l-inputs/base.tar.zst"
+unset KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
+export OUT="$HOME/core62l-build-01"
+export VER=V1.0.0-dev1 JOBS=4
+bash scripts/build-ab.sh
+(cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
+```
+
+只修改策略或根文件系统时，保留 `OUT`、`BASE`、`VER` 和已有的 `KEYS` 设置，换用新的 `BUILD_DIR` 重新生成镜像：
+
+```bash
+export BUILD_DIR="$HOME/core62l-images-02"
+export POLICY="$PWD/configs/security.toml"
+bash scripts/build-ab.sh images
+(cd "$BUILD_DIR/package/images" && sha256sum -c SHA256SUMS)
+```
+
+### 5.2 构建产物
+
+| 文件 | 用途 |
+| --- | --- |
+| `Core62L-SDFLASH-*.img.xz` | SD 卡安装盘。校验板型、目标介质和载荷后写入 eMMC。 |
+| `Core62L-BURN-*.img` | eMMC 用户区初始镜像，SDFLASH 内含同一份镜像。 |
+| `Core62L-*.raucb` | 签名升级包，适用于已使用本 A/B 布局的系统 |
+| `SHA256SUMS` | 用于发现传输错误的校验值 |
+
+构建过程会校验分区表、U-Boot 环境、启动证书、FIT 签名、dm-verity 和 RAUC 内容。`PENDING-VALIDATION.txt` 表示该构建尚未经过板测。
+
+### 5.3 制作 SDFLASH 卡
+
+写卡会清除整张卡。对比插卡前后的 `lsblk` 输出，将 `/dev/sdX` 替换为整张卡的设备名，不要使用分区名：
+
+```bash
+lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
+sudo umount /dev/sdX?*
+xz -dc Core62L-SDFLASH-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+sync
+```
+
+如果卡没有挂载，`umount` 会报错，可以继续。也可以用 balenaEtcher 直接写入 `.img.xz` 文件。
+
+### 5.4 已安装 A/B 启动器时烧录
+
+> **警告：** 此操作会清除 eMMC 用户区，请先备份数据。SDFLASH 也能重装相同或更旧的版本，请妥善保管安装卡。
+
+1. 连接 UART0，参数为 115200 8N1。断电插卡，保持正常的 eMMC 启动设置，再上电。
+2. 确认串口出现以下内容：
+
+   ```
+   startup: boot medium eMMC (mmc0)
+   startup: checking SD for flasher.itb
+   SDFLASH card; starting the flasher
+   ```
+
+3. 保持供电，直到出现 `done:` 和 `written to the eMMC`。
+4. 拔出 SD 卡，板子会自动从 eMMC 重启。
+
+无卡或插入普通数据卡不影响 eMMC 启动。安装器签名被拒绝时，U-Boot 会输出 `SDFLASH card not used` 并继续从 eMMC 启动。如果 ROM 是从 SD 卡启动的，U-Boot 会停止启动。
+
+### 5.5 烧录空板或替换其他固件
+
+eMMC 为空，或板上启动器不检查 SD 卡时，使用本方法。步骤仅适用于默认从 eMMC 启动、J10 为 2×20 排针的 Core62L-EVM V1.0。若底板不同，请先核对对应资料。
+
+1. 完全断电。从 J10 的 1、2 脚一端数，在第 15 对（**29–30 脚**）插上跳帽，将 BOOTMODE[9] 置 1。其他跳线保持不变。
+2. 插卡上电，确认 U-Boot 版本为 `1.0.0`，并出现以下内容：
+
+   ```
+   Trying to boot from MMC2
+   startup: boot medium SD card (mmc1)
+   SDFLASH card; starting the flasher
+   ```
+
+3. 等待出现 `done:` 和 `written to the eMMC`。
+4. **先断电**，再拔卡并取下跳帽，然后重新上电。
+5. 确认出现 `startup: boot medium eMMC (mmc0)` 和新固件版本。
+
+安装器只使用核心板硬件，因此型号显示为 `InHand Core62L (core only)`。安装后的系统显示 `InHand Core62L on Core62L-EVM`。
+
+### 5.6 从旧启动器迁移
+
+如果旧启动器报 `installer boot required`，请查看串口中的 `Kernel command line`。安装器默认只接受 `som.flasher=1`。迁移获批后，将 `SDFLASH_LEGACY_PREFIX` 设为旧参数中 `.flasher=1` 前的部分，重新构建，完成后取消该变量。
+
+> **警告：** 插着此卡上电后，旧启动器可能立即擦除 eMMC。
+
+---
+
+## 6. 分区布局
+
+eMMC 布局由 [layout.toml](layout/layout.toml) 定义：
+
+| 分区 | 起始位置 | 大小 | 内容 |
+| --- | ---: | ---: | --- |
+| `loader` | 1 MiB | 15 MiB | `tiboot3.bin`、`tispl.bin`、`u-boot.img` |
+| `boot_a` | 16 MiB | 32 MiB | A 槽签名 FIT |
+| `rootfs_a` | 48 MiB | 384 MiB | A 槽只读 EROFS 和 dm-verity 数据 |
+| `boot_b` | 432 MiB | 32 MiB | B 槽签名 FIT |
+| `rootfs_b` | 464 MiB | 384 MiB | B 槽只读 EROFS 和 dm-verity 数据 |
+| `audit` | 848 MiB | 32 MiB | 审计日志 |
+| `persist` | 880 MiB | 32 MiB | 持久化系统数据 |
+| `userdata` | 912 MiB | 剩余空间 | 可写系统层和用户数据 |
+
+初始镜像的分区表只有 `loader`，U-Boot 会在首次启动时添加其他分区。A 槽初始为已确认系统，B 槽为空。
+
+---
+
+## 7. 首次启动与登录
+
+### 7.1 设置密码
+
+系统没有默认密码。全新安装后：
+
+1. 连接 UART0（115200 8N1），等待出现 `login:`。
+2. 输入 `debian`。
+3. 设置并确认密码。密码至少 12 个字符，并包含小写字母、大写字母、数字、符号中的至少三类。
+4. 出现 `Setup complete` 后，**无需重启**即可看到正常登录提示。使用 `debian` 和新密码登录。
+
+密码留空、按 Ctrl+C 或 Ctrl+D 会返回 `login:`。设置完成前 SSH 保持关闭。每块板会生成自己的 SSH 主机密钥，root 保持锁定。
+
+### 7.2 网络与状态命令
+
+| 接口 | 默认配置 |
+| --- | --- |
+| 第一网口 | IPv4 DHCP |
+| 第二网口 | 静态地址 `192.168.4.100/24`，无默认路由 |
+
+以下命令只读取系统状态：
+
+```bash
+sudo core62lctl status
+sudo core62lctl security
+sudo core62lctl audit
+nmcli device status
+mmcli -L
+bluetoothctl show
+```
+
+Docker 在首次使用时启动。已有容器时，会在开机后自动启动。首个用户默认不加入 `docker` 组。
+
+### 7.3 启动日志说明
+
+串口会保留内核消息和服务状态。以下消息可能出现在正常工作的开发板上：
+
+| 消息 | 含义与处理 |
+| --- | --- |
+| `low voltage detected, date/time is not reliable until set` | RTC 曾经断电或从未校时。联网并等待时间同步。如果断电重启后再次出现，请检查 RTC 备用供电。 |
+| `Use random MAC address` | 板上没有出厂身份记录，因此使用随机网口地址。 |
+| `Fixed dependency cycle(s)` | 提示信息，表示内核已处理显示设备之间的引用。 |
+
+用 `date -u` 和 `chronyc tracking` 检查时间。
+
+U-Boot 已关闭网络功能。它从 eMMC 的 boot0 或 boot1 读取序列号和网口地址，再传给 Linux。没有有效记录的板子仍会正常启动。
+
+---
+
+## 8. 系统升级
+
+升级包会写入非活动槽，单独重启后启用：
+
+```bash
+sudo core62lctl update /path/to/approved.raucb
+sudo reboot
+```
+
+重启后检查版本、活动槽和升级状态：
+
+```bash
+sudo core62lctl status
+```
+
+只有首次设置已完成、挂载正常且 dm-verity 健康，新槽才会被确认。连续三次启动未确认后，下一次启动会回到原来的槽。共享启动器和用户数据不会回退。
+
+- 默认策略禁止安装比当前运行版本更旧的固件，SDFLASH 不受此限制。
+- 旧的独立 SD 系统不能直接安装 `.raucb` 文件。
+- 只有升级包中的 `LOADER_VERSION` 更高时，才会更新共享启动器。
+
+---
+
+## 9. 安全配置
+
+### 9.1 安全策略
+
+编辑 [security.toml](configs/security.toml)，或用 `POLICY` 指定本地副本。策略随系统 initramfs 一起签名。
+
+| 配置段 | 控制内容 |
+| --- | --- |
+| `[ota]` | 降级策略：`current`、`minimum` 或 `none` |
+| `[audit]` | 访问事件日志 |
+| `[ssh]` | SSH 密码登录。关闭前先测试公钥登录和串口登录。 |
+| `[account]` | 密码长度、字符种类和登录失败锁定 |
+| `[provision]` | 工厂锁定，默认关闭 |
+
+审计事件同时写入 journal 和 `/audit/som.log`。日志按 1 MiB 轮转，保留 16 份，不记录 sudo 命令参数。
+
+### 9.2 签名密钥
+
+自定义构建时，将 `KEYS` 设为仓库外的目录，并在构建前检查：
+
+```bash
+export KEYS=/path/to/core62l-keys
+python3 -IB scripts/sdk-security.py check --keys "$KEYS"
+```
+
+| `KEYS` 下的路径 | 用途 |
+| --- | --- |
+| `boot/custMpk.key`、`boot/custMpk.crt` | 启动链和 SPL，RSA-4096，指数 65537 |
+| `fit/core62l.key`、`fit/core62l.crt` | 系统和安装器 FIT，使用另一对 RSA-4096 密钥 |
+| `optee/ta-public.pem` | OP-TEE 可信应用公钥，RSA-3072 或 4096，指数 65537 |
+| `ota/signer.key`、`ota/signer.crt`、`ota/keyring.pem` | RAUC 签名密钥、证书和信任证书 |
+| `release/signer.txt`、`release/core62l.gpg` | 可选的发布签名指纹和公钥环 |
+
+不同用途使用不同密钥。目录权限设为 0700，私钥权限设为 0600 或 0400。不要上传私钥、工厂记录或整个输出目录。
+
+[sdk-security.py](scripts/sdk-security.py) 还提供：
+
+- `init-dev`：单独创建 TI 开发密钥目录，FIT 文件名为 `fit/custMpk.key` 和 `fit/custMpk.crt`。
+- `init-test`：创建有效期 30 天的独立测试凭据。
+- `export-release-trust`：导出供审阅的发布公钥。
+
+### 9.3 更换存量设备的密钥
+
+- **RAUC**：先用旧密钥签发一个同时信任新旧证书的升级包。验证新签名和回退后，再移除旧证书。
+- **FIT**：两个槽共用一个启动器，因此普通升级会拒绝不同的 FIT 公钥。
+- **启动根密钥**：已锁定的设备始终需要芯片中已烧写的密钥。
+
+### 9.4 工厂锁定
+
+标准构建关闭工厂锁定。启用时需要单独审批、专用的完整构建、非测试密钥和外部 `FACTORY_RECORD`。
+
+> **警告：** 设备锁定不可逆。请先在专用硬件上验证供电、复位、器件类型和恢复方法。
+
+---
+
+## 10. 硬件参考
+
+下表列出软件配置。连接设备前，请确认底板版本和接口位置。
+
+| 功能 | 配置 |
+| --- | --- |
+| 内存 | 1 GiB DDR4，起始地址 `0x80000000` |
+| 存储 | `mmc0` eMMC、`mmc1` SD 卡、`mmc2` SDIO Wi-Fi |
+| 调试串口 | UART0，`ttyS0`，115200 8N1 |
+| 串口 | UART1（RS-485）、UART4 |
+| 以太网 | 两个 10/100 Mbps RMII 网口 |
+| CAN | `can0`（MCAN0）、`can1`（MCAN2） |
+| 无线 | RTL8821CS，SDIO Wi-Fi 和 UART 蓝牙 |
+| 蜂窝网络 | 支持 EC200M、EC200S 和 EC200G USB 模组 |
+| 显示 | 1024×600 LVDS 屏，使用 SN65DSI83 桥接芯片 |
+| 触摸 | 可选的 I2C 触摸屏 |
+| USB | 两个 USB 主机控制器 |
+| 音频 | TLV320AIC3106 耳机和麦克风 |
+| 模拟输入 | 四路 ADC |
+| SPI | SPI0 连接 SPI NOR Flash |
+| RTC | PCF8563（`rtc0`）、SoC RTC（`rtc1`） |
+| 看门狗 | 外部 GPIO 看门狗，内核超时设置为 30 秒 |
+
+驱动或服务正常运行不能证明接口可用。请在目标底板上逐项测试所需接口。
+
+---
+
+## 11. 独立 SD 开发镜像
+
+这是较早的开发方式，直接从 SD 卡运行 Debian。它不会安装到 eMMC，与第 5 节的 A/B 固件相互独立。
+
+### 11.1 编译组件
+
+```bash
+export JOBS=4
+export OUT="$PWD/out/build-1"
+bash scripts/build-bsp.sh
+(cd "$OUT" && sha256sum --check --quiet components.sha256)
+```
+
+### 11.2 组装镜像
+
+使用[输入锁](rootfs/input.lock)指定的压缩包。构建时会核对大小、摘要和软件包清单。它与第 5 节的 `BASE` 不是同一个文件。
 
 ```bash
 base=/path/to/debian13-arm64-20261201T000000Z.tar.xz
@@ -287,21 +583,22 @@ img="$PWD/out/image-1"
   --image "$img/core62l-development.img"
 xz --test "$img/core62l-development.img.xz"
 sha256sum "$img/core62l-development.img.xz"
+sfdisk --list "$img/core62l-development.img"
 ```
 
-请将 `verified.json`、`packages.tsv` 和 `core62l-development.spdx.json`
-与对应镜像一起在本地保存，记录压缩镜像的完整摘要。即使安装的文件
-完全相同，重新组装后的磁盘摘要仍可能不同。不得把上一份镜像的板测结果
-沿用到新镜像。
+| 区域 | 起始扇区 | 初始大小 | 内容 |
+| --- | ---: | ---: | --- |
+| 保留区 | 0 | 1 MiB | MBR 和对齐空间 |
+| BOOT，FAT32 | 2,048 | 64 MiB | 启动器和 `sysconfig.txt` |
+| rootfs，ext4 | 133,120 | 1,983 MiB | 内核、设备树、模块和 Debian |
 
-### 为板测构建带版本的候选固件
+首次启动会将根分区扩展到整张卡，然后按第 7.1 节设置密码。可选的 [sysconfig.txt](rootfs/sysconfig.txt) 支持 `user_name`、`user_password` 和 `user_ssh_key`。该文件以明文保存，建议在串口中输入密码。
 
-本节供版本维护者使用。另取经过审核的完整 Git 提交，在独立、干净的
-工作区操作。包括 Git 忽略的生成文件在内，工作区不能有额外文件。
-按前文安装 Ubuntu 依赖，准备两份锁定的原始归档，选择仓库之外的
-新目录。请替换示例中的实际路径和目标版本。脚本校验并安装工具链，
-从头编译全部组件并组装新镜像。启动链仍使用上游公开的开发测试输入，
-仅适用于兼容硬件。申请板测前请核对器件安全类型和加载器适用性。
+> **说明：** 此镜像尚未通过硬件验证。请将 `verified.json`、`packages.tsv` 和 SPDX 文件与对应镜像一起保存。
+
+### 11.3 构建带版本的候选镜像
+
+供版本维护者使用。请在已审阅提交的独立干净工作区中运行，输出目录放在仓库之外：
 
 ```bash
 work="$HOME/core62l-candidate-1"
@@ -314,116 +611,13 @@ export JOBS=4
   --image "$work/image/core62l-V1.0.0.img" --candidate V1.0.0 "$(git rev-parse HEAD)"
 ```
 
-候选镜像的 `/etc/core62l-release` 写入 `VERSION` 和 `SOURCE_COMMIT`，
-构建后会从整盘文件反读核验。请在 `$work/image` 内保留
-`core62l-V1.0.0.img.xz`、SPDX 清单、`packages.tsv` 和 `verified.json`。
-构建记录中的 `hardwareBootTest` 仍为 `false`。脚本不创建标签或草稿，
-不上传、签名或操作硬件。经批准建草稿时先只附同一份压缩镜像，
-从草稿下载并核对摘要后再申请板测。签发必须使用实际通过板测的同一件。
-禁止把开发镜像改名充当候选固件，禁止上传整个构建目录。
-详见[发布流程](RELEASING.md)。
+镜像在 `/etc/core62l-release` 中记录版本和源码提交。脚本不会创建标签、上传文件或测试硬件。测试和发布必须使用同一份压缩文件，具体步骤见[发布流程](RELEASING.md)。
 
-<a id="partition"></a>
+---
 
-## 9. SD 分区布局与写卡前核对
+## 12. 本地检查与发布
 
-初始整盘镜像为 2 GiB，采用 MBR 和 512 字节扇区。
-以下命令直接读取镜像文件，无需挂载或写入设备。
-
-```bash
-sfdisk --list "$img/core62l-development.img"
-```
-
-| 区域 | 起始扇区 | 初始大小 | 内容 |
-| --- | ---: | ---: | --- |
-| 保留区 | 0 | 1 MiB | MBR 和对齐空间 |
-| BOOT · FAT32 | 2,048 | 64 MiB | `tiboot3.bin`、`tispl.bin`、`u-boot.img`、`sysconfig.txt` |
-| rootfs · ext4 | 133,120 | 1,983 MiB | `/boot/Image`、`/boot/dtb/ti/k3-am62l3-evm.dtb`、模块及用户空间 |
-
-BOOT 分区挂载到 `/boot/firmware`。首次启动服务可能扩展根分区，
-请使用独占的整张卡。开发镜像尚未完成硬件验收，严禁将它或中间组件
-直接写入设备。获得正式版本后，请按该版本的说明核对适用硬件、
-签名和摘要，再执行获准的写卡步骤。
-
-### 硬件配置速查
-
-可对照 [Linux 板级设备树](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-evm.dts)
-与 [U-Boot 环境](board-support/ti-u-boot-2026.01+git/board/ti/am62lx/am62lx.env)
-查看下列编译配置。连接设备前仍需核实底板版本与实际端口对应关系。
-
-| 项目 | 配置 |
-| --- | --- |
-| 设备型号 | `InHand Core62L on Core62L-EVM` |
-| DDR4 | 单段 1 GiB，起始地址 `0x80000000`，长度 `0x40000000` |
-| 存储 | `mmc0` 为 eMMC，`mmc1` 为 SD。U-Boot 默认从 `1:2` 的 `/boot` 读取内核。 |
-| 控制台 | UART0，`ttyS0`，115200 8N1 |
-| 网络 | `ethernet0`、`ethernet1` 分别对应 CPSW 端口 1 和 2。 |
-| CAN | `can0`、`can1` 分别对应 MCAN0 和 MCAN2。 |
-
-<a id="board"></a>
-
-## 10. 首次启动与板级验证
-
-### 串口登记和网络
-
-首次启动服务会检查板型与 SD 布局，再将第二分区扩至卡尾，请使用独占的
-SD 卡。通过 115200 8N1 串口完成登记，默认用户名为 `debian`，无默认口令。
-[首次登记配置](rootfs/sysconfig.txt) 仅支持 `user_name`、`user_password`
-和 `user_ssh_key`。FAT 分区以明文存储配置，删除文件无法保证彻底清除。
-建议从串口设置口令，远程登录前先在本地核实 SSH 主机指纹。
-
-登记完成后第一网口使用 IPv4 DHCP，第二网口预设直连地址
-`192.168.4.100/24`，无默认路由。系统包含 Avahi。端口对应、硬件身份、
-扩容与网络恢复均需在预定的底板版本上验证。
-
-### 开发工具
-
-系统包含 Python 3、pip、venv、串口、CAN、GPIO 绑定和 Docker 客户端与引擎。
-登记后启用本地 Docker 套接字，客户端请求按需启动 Docker 和 containerd。
-首个管理员默认不加入 docker 组。容器和网桥仍需上板验证。
-
-### 登记阶段的看门狗
-
-系统管理器在等待串口设置口令时也会请求 30 秒运行期看门狗，
-重启第二阶段不请求看门狗超时。使用 systemd 默认看门狗设备，
-需实测驱动归属、启动加载器交接、外部复位时间和休眠期间行为。
-
-### 模块身份
-
-主 U-Boot 从 eMMC 的 boot0、boot1 顺序选取第一份完整有效的记录，
-将序列号和两个网口地址通过设备树传给 Linux，并恢复之前的硬件分区。
-恢复失败会停止启动。记录可读但没有有效身份时，保留设备树原值并安静跳过。
-两份记录均无法读取时仍会给出诊断。U-Boot 关闭网络初始化，Linux 在 EVM 上初始化两个网口。
-板级代码不写入身份，也不将身份保存到环境变量。获准测试后在本地与生产记录
-逐项核对，报告中只记录通过与否，不公开原始身份和地址。
-
-### 获准板测后的核对
-
-在获准的板卡上完成首次登记后，可通过下面的只读命令核对运行系统。
-输出仅在本机查看，避免公开原始地址、身份和日志。服务显示运行中，
-仍需分别验证实际接口、外设和看门狗行为。
-
-```bash
-uname -r
-tr -d '\0' </proc/device-tree/model
-findmnt /
-findmnt /boot/firmware
-systemctl --failed
-systemctl is-active docker.socket
-python3 --version
-```
-
-建议分别核实根分区挂载和扩容、串口接管、DHCP 与直连口，再核对
-看门狗接管、受控重启后的连接恢复，以及容器的实际行为。
-仓库内的静态检查和构建测试不能替代这些实测。
-
-<a id="ci"></a>
-
-## 11. 本地检查、GitHub Actions 与正式发布
-
-提交 PR 前请在主机上运行策略测试，并查看中英文预览。
-测试使用临时 Git 仓库和模拟输入。请先安装 [CI](.github/workflows/ci.yml)
-列出的测试依赖。
+提交 PR 前，请运行测试并预览中英文变更记录：
 
 ```bash
 /usr/bin/python3 -B -m unittest discover -s tests -v
@@ -432,218 +626,27 @@ cat out/notes/CHANGELOG.en.md
 cat out/notes/CHANGELOG.zh.md
 ```
 
-| 触发方式 | 运行内容与边界 |
+| 流程 | 用途 |
 | --- | --- |
-| [PR 或主分支更新](.github/workflows/ci.yml) | `commit-message` 运行测试并检查标题，`validate-release` 生成双语预览，`build-bsp` 编译组件并上传摘要。 |
-| 手动运行 CI 并选择 `build_image` | 需要输入锁指定的 Debian 构建附件。校验完成后不上传磁盘镜像。 |
-| [批准的附注版本标签](.github/workflows/release.yml) | 核验源提交及操作人，生成中英文变更记录。 |
-| [待发布草稿](.github/workflows/publish-validated.yml) | 默认只读核验。显式选择发布后，重新核对同一份草稿及全部证据，通过后才公开。 |
+| [CI](.github/workflows/ci.yml) | 检查提交、运行测试、预览变更记录并编译组件。可选的镜像任务不会上传镜像。 |
+| [Release](.github/workflows/release.yml) | 检查获批的版本标签，生成中英文变更记录。 |
+| [Publish](.github/workflows/publish-validated.yml) | 核验获批的草稿。只有明确选择发布时才会公开。 |
 
-发布流程会检查标签和提交、附件集合、离线签名、镜像 SHA-256、
-发行清单、板测记录和变更说明。输入要求及核验顺序见
-[发布流程](RELEASING.md)。签名密钥应始终离线保管。
-CI 通过本身不能作为发布授权。
+提交标题使用英文约定式格式，例如 `fix(boot): check the module identity`。CI 通过不代表可以发布。
 
-另见[参与开发](CONTRIBUTING.md)、[安全问题反馈](SECURITY.md)、
-[TI 上游基线](VENDOR_BASELINE.md)和[第三方许可](THIRD-PARTY-NOTICES.md)。
+另见 [TI 源码基线](VENDOR_BASELINE.md)和[第三方许可](THIRD-PARTY-NOTICES.md)。
 
-<a id="ab"></a>
+---
 
-## 12. Core62L-EVM 的 A/B 固件与安全配置
+## 13. 常见问题
 
-这条路线适用于 AM62L31、1 GiB DDR4、8 GB eMMC。第 3–10 节描述独立的 SD 开发系统。
-**SDFLASH 会清除并重写 eMMC 用户区**。它与旧 SD 启动盘用途不同。旧分区格式不能直接
-安装本节的 OTA。以下操作仅生成并检查普通文件，不需要连接开发板。
-
-### 从源码构建三类文件
-
-先按第 2 节安装主机依赖，按第 3 节准备工具链。还需要 Python 3.11+、OpenSSL、
-`erofs-utils`、`cryptsetup-bin`（含 `veritysetup`）、`gdisk`、`mtools`、`dosfstools`、
-`cpio`、`lz4`、`zstd`、`xz-utils`、`squashfs-tools` 和支持 verity 的主机 RAUC
-（验证版本 1.13，可用 `RAUC` 指定可执行文件）。组装 EROFS 时脚本通过 sudo 保留文件属主和权限。
-
-准备可信的 Debian 13 ARM64 基础归档。当前摘要在 [base.sha256](filesystem/debian/base.sha256)，
-仓库不包含该归档。构建前先离线核对归档来源和摘要。需要自制基础包时，
-可审阅 [软件包清单](filesystem/debian/packages.list) 和 [生成脚本](filesystem/debian/build.sh)，
-在有网络、已装 `mmdebstrap` 且已注册 AArch64 QEMU binfmt 的隔离主机上运行
-`sudo bash filesystem/debian/build.sh "$HOME/core62l-inputs/new-base.tar.zst"`。
-软件源会变化。独立检查新归档的账号、权限、固件、依赖和再分发许可，再明确更新本地摘要锁和 BASE。
-不要为解决摘要不匹配而跳过校验。
-
-从仓库根目录执行。`Vx.y.z-devN` 开发构建在未设置 `KEYS` 时使用 TI 公开的
-`custMpk` 开发密钥和证书，覆盖启动链、系统 FIT、SD 安装器 FIT 及 RAUC。
-首次构建按第 3 节的摘要锁准备上游测试输入，离线使用 `CORE62L_FIXTURE_CACHE`。
-开发档位于 `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`，OP-TEE 可信应用使用独立密钥。
-**公开开发私钥无法证明固件来自可信发布方。仅限隔离开发环境，禁止用于生产、发布或烧熔丝。**
-新路径的父目录应已存在，路径中不要有空格。
-
-```bash
-export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
-export BASE="$HOME/core62l-inputs/base.tar.zst"
-unset KEYS
-export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev6 JOBS=4
-unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
-bash scripts/build-ab.sh
-(cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
-```
-
-| 文件名中的标识 | 用途与检查点 |
+| 现象 | 检查方法 |
 | --- | --- |
-| `BURN-*.img` | eMMC 用户区初始镜像，包含启动器、双份环境、A 槽 FIT 与带哈希树的 EROFS。初始 GPT 只有 loader，首次启动时由 U-Boot 展开。 |
-| `SDFLASH-*.img.xz` | SD 安装盘。从 1.1.2 起，A/B 启动器从 eMMC 或 SD 启动时均会检查刷机卡。安装用 initramfs 校验核心板设备树、启动标志、目标介质、容量及压缩载荷，校验回读结果后最后写盘头。 |
-| `Core62L-*.raucb` | RAUC verity 升级包，供同产品 A/B 系统使用。写非活动系统槽，独立判断是否需要更新共享启动器。 |
-
-`SHA256SUMS` 用于核对文件传输。完整流程还检查初始 GPT、双份环境 CRC、启动证书、
-SPL 与内核及安装器 FIT 签名、dm-verity、RAUC 签名及实际解包内容。安装盘内的 BURN
-和独立 BURN 必须逐字节一致，OTA 内的启动器、FIT 和根文件系统也必须与 BURN 一致。
-`PENDING-VALIDATION.txt` 表示仍待板测。示例版本号和测试密钥只用于本地验证，禁止用于量产或发布。
-
-### 在 EVM 上核对两种启动路径
-
-**安装器会自动清除并重写 eMMC 用户区。** 先备份需要保留的数据，确认可以清除后再操作。
-刷机由**本次实际运行的 U-Boot** 决定。各版本的 A/B 固件均强制校验安装器 FIT。
-刷机卡可重装同一版本或旧版本，RAUC 的版本限制只适用于 OTA。请妥善保管旧卡。
-
-#### 已安装 1.1.2 或更新的 A/B 启动器
-
-1. 开发和量产配置均默认检查刷机卡。保持 eMMC 启动设置，断电插卡后上电。
-   串口先显示 `startup: boot medium eMMC (mmc0)`，检测到卡时显示
-   `startup: checking SD for flasher.itb`。找到文件时显示 `SDFLASH card; starting the flasher`。
-   这行只表示开始尝试，随后还要检查签名及载荷。
-2. 无卡或普通数据卡继续启动 eMMC。U-Boot 拒绝刷机卡时会显示
-   `SDFLASH card not used` 并尝试 eMMC。若 eMMC 启动失败，先复查安装器，再尝试签名的 SD 救援系统。
-   由 ROM 直接从 SD 启动时，安装器被拒绝就停止，避免将该卡当作系统盘。
-3. 写入和校验期间保持供电。等到 `done:` 和 `written to the eMMC` 出现，核对版本后
-   拔卡，系统会自动重启。若改过跳线，按下方步骤先断电再恢复。
-
-#### 从 1.1.0 或 1.1.1 首次迁移
-
-这两版从 eMMC 启动时跳过刷机卡。只换卡上的引导文件无法改变板内启动器。
-以下步骤仅适用于默认从 eMMC 启动、J10 为 2×20 排针的 Core62L-EVM V1.0。
-若底板版本、排针或 1 脚标记不符，请先核对对应底板原理图。
-
-1. 完全断电。从 J10 的 1、2 脚一端数，第 15 对是 **29–30**。用跳帽横跨这一对
-   （BOOTMODE[9] 置 1），保留其余跳线，插入新版 SDFLASH 卡再上电。
-2. 串口应出现新版启动器、`Trying to boot from MMC2`、`startup: boot medium SD card (mmc1)`
-   和 `SDFLASH card; starting the flasher`。若看到旧版和 `MMC1`，先核对启动选择。
-3. 等到 `done:` 和 `written to the eMMC` 后，先断电，再拔卡并恢复原跳线。
-   重新上电，核对 `startup: boot medium eMMC (mmc0)` 和新版本。
-
-SDFLASH 采用 `conf-core`，串口型号应为 `InHand Core62L (core only)`，只使用刷机所需的核心板资源。
-安装完成并拔卡后，系统由 `conf-evm` 加载完整底板设备树，型号应为 `InHand Core62L on Core62L-EVM`。
-两者共用 [核心板配置](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtsi)。
-RT 内核关闭 CPU 空闲管理时不会注册相应的 PSCI 父电源域，两种启动都不应出现
-`failed to get parent domain` 或 `rolling back child map`。
-
-默认只接受一个独立的 `som.flasher=1` 参数。若旧启动器报 `installer boot required`，
-先核对串口中的 `Kernel command line`。确需迁移且已批准清除 eMMC 时，可仅对本次构建指定
-`SDFLASH_LEGACY_PREFIX`（旧标志中 `.flasher=1` 前的名称）。安装器把该完整参数的
-SHA-256 放入签名的 initramfs。缺失、重复、冲突或未知标志会终止安装。
-**旧启动器可能在插卡上电后直接擦写 eMMC，没有二次提示。** 迁移后取消此变量。
-
-若完整系统报告 RTC 低压，先核对 `cat /sys/class/rtc/rtc0/hctosys`、`date -u`
-和 `chronyc tracking`。低压、无效或早于构建时间的 RTC 不作为可信审计时源。
-网络校时后断电重启再核对走时，若仍报低压，检查 RTC 备用供电。
-
-### 调整策略与替换密钥
-
-编辑 [security.toml](configs/security.toml) 或通过 `POLICY` 指向本地副本。
-可调整 SSH 口令登录、密码长度与字符种类、失败锁定、访问审计、OTA 防降级和量产开关。
-防降级取当前运行固件的策略，`current` 禁止安装旧版，`minimum` 使用指定下限，
-`none` 关闭版本限制。试启失败回退仍然可用。关闭 SSH 口令前先确认串口及公钥登录可用。
-策略和 RAUC 信任库随系统 initramfs 一起签名。
-
-客户构建显式设置 `KEYS` 为仓外凭据目录，按下表准备独立密钥，再执行
-`python3 -IB scripts/sdk-security.py check --keys "$KEYS"`。指定目录缺失或校验失败会停止构建。
-不要把 TI 测试公钥混入客户信任库。换钥回归可用 `init-test` 创建独立的 30 天测试证书。
-需要单独准备 TI 开发档时执行 `python3 -IB scripts/sdk-security.py init-dev --keys "$KEYS"`，
-可加 `--ta-public FILE` 沿用现有 BL32 的 TA 公钥。此档的 FIT 文件名为 `fit/custMpk.key` 和
-`fit/custMpk.crt`，目录含 `TI-DEVELOPMENT` 与 `TEST-ONLY` 标记。
-
-| KEYS 下的相对路径 | 用途和替换要求 |
-| --- | --- |
-| `boot/custMpk.key`、`boot/custMpk.crt` | TI 启动链和 SPL。RSA-4096，指数 65537，配对的 PEM 私钥与 X.509 证书。 |
-| `fit/core62l.key`、`fit/core62l.crt` | 系统及安装器 FIT。使用另一对相同规格的密钥与证书。 |
-| `optee/ta-public.pem` | OP-TEE 验证可信应用的独立公钥，OpenSSL 输出的 PEM，RSA-3072 或 4096，指数 65537。编译 BL32 只用公钥。 |
-| `ota/signer.key`、`ota/signer.crt`、`ota/keyring.pem` | RAUC 签名密钥及证书，信任库只放用于验证的 PEM 证书。 |
-| `release/signer.txt`、`release/core62l.gpg` | 可选的发布签名指纹及公开 GPG 密钥环。正式签名私钥留在独立签名环境。 |
-
-不同用途使用独立密钥。使用权限为 0700 的凭据目录，签名私钥设为 0600 或 0400。
-本地签名工具需能非交互读取私钥。不要上传凭据目录、工厂数据或整个输出树。
-设备 SSH 主机密钥在首次登记时逐台生成，
-管理员公钥由管理员管理。TI 提供的固件与芯片已固化的信任根不随 KEYS 更换。
-
-仅调整策略、根文件系统或重新签包且编译输入未变时，可复用同一 OUT，换用新目录。
-
-```bash
-export BUILD_DIR="$HOME/core62l-images-02"
-export POLICY="$PWD/configs/security.toml"
-bash scripts/build-ab.sh images
-(cd "$BUILD_DIR/package/images" && sha256sum -c SHA256SUMS)
-```
-
-变更 OP-TEE 公钥、启动器版本、量产支持、内核或布局后，换新 OUT 完整构建。
-切换整套凭据时使用新 KEYS 和新 OUT，先运行 `check`。可用
-`python3 -IB scripts/sdk-security.py export-release-trust --keys "$KEYS" --output "$HOME/core62l-public-01"`
-导出供复核的发布公钥与指纹。发布审批和签发仍按 [发布流程](RELEASING.md) 进行。
-
-**存量设备换钥需要过渡方案。** RAUC 可先用旧证书签发同时信任新旧证书的过渡版本，
-验证新签名及回退后再移除旧信任。单份 loader 同时验证两个槽，常规 OTA 会拒绝
-FIT 公钥不一致的包。已锁定芯片不能通过修改文件更换启动根密钥。
-共享启动器按 `LOADER_VERSION` 单独比较，同密钥同版本或旧版跳过，
-升级启动器需提高该版本并另外验证断电恢复。
-
-### 系统布局、首启与 Linux 命令
-
-[layout.toml](layout/layout.toml) 定义 loader 和两套 32 MiB boot、384 MiB rootfs，
-审计与持久化分区各 32 MiB，余下空间给 userdata。系统 initramfs 校验 dm-verity，
-将签名策略与只读根文件系统叠加到可写用户层。出厂从已确认的 A 启动，B 留空。
-
-#### 首次串口登录
-
-经授权使用 SD 刷机时，等串口显示 `done`，拔卡后从 eMMC 启动。
-串口为 UART0，115200 8N1。全新镜像未提供账号配置文件时，在 `login:` 输入 `debian`，
-然后设置并确认新密码，至少 12 个字符、包含至少三类字符。没有共享初始密码。
-首次登录提示由本机登记程序提供。密码留空、Ctrl+C 或 Ctrl+D 都可返回登录提示。
-登记完成前 SSH 和常规会话保持关闭。完成后自动重启，用刚设置的密码登录。root 保持锁定。
-
-计时请用同一外部时钟记录上电和串口首次可交互提示，分别记录首次设置与日常冷启动。
-上电至登录目标为 20 秒，仍需实测。内核时间戳不包含 ROM 和引导程序阶段。
-保留内核消息和服务状态行，PID 1 日志级别为 notice，其 INFO 消息也不会保存在 journal 中。
-串口登录可与网络和外设初始化并行。可选触屏初次识别两次均无应答时跳过，
-接屏时仍需验证触摸输入。无线法规库使用上游签名，检查 cfg80211 无验签告警。
-
-主网口 DHCP，
-直连口静态地址 `192.168.4.100/24`，使用 NetworkManager。
-以下为板测时的只读命令，安全策略和升级均可通过 SDK 及 Linux 工具管理，无需额外管理程序。
-
-```bash
-sudo core62lctl status
-sudo core62lctl security
-sudo core62lctl audit
-sudo core62lctl efuse show
-nmcli device status
-mmcli -L
-bluetoothctl show
-```
-
-无线检查覆盖 RTL8821CS 的 SDIO Wi-Fi、UART 蓝牙和三份固件，以及 EC200M/S 和
-EC200G 的 USB 串口与 PPP 支持。驱动和工具齐备后，仍应实测联网、蓝牙配对和蜂窝拨号。
-审计日志位于 `/audit/som.log`，同时写入 journal，按 1 MiB 轮转，含当前文件保留 16 份。
-记录启动、升级、试启、回退、校验异常和访问事件，sudo 命令参数会被隐藏。
-
-经授权的升级测试用 `sudo core62lctl update /path/to/approved.raucb`，会写入设备。
-安装成功后需单独重启。核对 `rauc status`、版本、活动槽、健康确认及审计日志。
-只有登记完成、当前槽与活动槽相符、挂载正常且 dm-verity 健康才确认。
-连续三次试启未确认后，下一次启动回退至可用旧槽。共享启动器与用户数据不随槽回退。
-
-### 可选的工厂锁定
-
-默认 `[provision].enabled = false`，U-Boot 不编入烧写功能，`EFUSE_REQ=0`。
-工厂流程需要单独审批、全量编译的量产配置、非测试凭据和外置 `FACTORY_RECORD`。
-只接受经审核且与启动签名公钥匹配的 TI 数据。申请随固件交付，系统健康确认后核对
-活动槽、设备类型和记录摘要，U-Boot 再核验后才可能执行。锁定不可逆。
-没有独立的日常烧写命令。先在专用样板核对供电、复位、芯片类型及恢复路径。
-当前开发构建未验证实板启动、eMMC 擦写、OTA 断电恢复或工厂锁定。
+| 输出目录或编译器目录已存在 | 复用编译器，为本次构建换用新的 `OUT` 或 `BUILD_DIR`。 |
+| 编译器目标架构不对 | 检查完整的 `CROSS_COMPILE` 路径，包括末尾的连字符。 |
+| 开发输入缺失或被拒绝 | 检查网络，或对照固定摘要核对缓存文件。 |
+| 缺少内核选项 | 检查配置片段，以及生成的 `linux/.config` 中该选项的依赖。 |
+| 设备树、内存或模块不匹配 | 换用新的 `OUT` 完整构建。 |
+| 基础压缩包被拒绝 | 对照相应的锁文件，检查文件名、大小和摘要。 |
+| 启用的服务清单不一致 | 审阅服务变化，再更新 `filesystem/debian/enabled-units.list`。 |
+| SDFLASH 卡没有生效 | 从串口确认启动器版本和启动介质，再参阅第 5.5 节。 |
