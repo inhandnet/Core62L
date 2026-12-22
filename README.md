@@ -466,18 +466,20 @@ U-Boot has networking disabled. It reads the serial number and Ethernet addresse
 
 ## 8. System Updates
 
-An update is written to the inactive slot and starts after a separate reboot:
+Updates use [RAUC](https://rauc.io/). `rauc install` writes the bundle to the inactive slot. The new version starts after a separate reboot:
 
 ```bash
-sudo somctl update /path/to/approved.raucb
+sudo rauc install /path/to/Core62L-V1.0.1.raucb
 sudo reboot
 ```
 
-After the restart, check the version, active slot and update status:
+After the restart, check the active slot and its status:
 
 ```bash
-sudo somctl status
+sudo rauc status
 ```
+
+> **Note:** `sudo somctl update <bundle>` is an optional shortcut. It runs `rauc install` and also adds the result to the audit log. `sudo somctl status` shows the firmware version and the RAUC status together. RAUC checks the signature, product and version with either command.
 
 The new slot is confirmed only when setup is complete, the mounts work and dm-verity is healthy. After three unconfirmed attempts, the next boot returns to the previous slot. The shared loader and user data are not rolled back.
 

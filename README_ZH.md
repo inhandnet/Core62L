@@ -466,18 +466,20 @@ U-Boot 已关闭网络功能。它从 eMMC 的 boot0 或 boot1 读取序列号�
 
 ## 8. 系统升级
 
-升级包会写入非活动槽，单独重启后启用：
+系统升级使用 [RAUC](https://rauc.io/)。`rauc install` 将升级包写入非活动槽，单独重启后启用新版本：
 
 ```bash
-sudo somctl update /path/to/approved.raucb
+sudo rauc install /path/to/Core62L-V1.0.1.raucb
 sudo reboot
 ```
 
-重启后检查版本、活动槽和升级状态：
+重启后检查活动槽和状态：
 
 ```bash
-sudo somctl status
+sudo rauc status
 ```
+
+> **说明：** `sudo somctl update <升级包>` 是可选的快捷命令，内部运行 `rauc install`，并把结果写入审计日志。`sudo somctl status` 会同时显示固件版本和 RAUC 状态。两种方式都由 RAUC 检查签名、产品和版本。
 
 只有首次设置已完成、挂载正常且 dm-verity 健康，新槽才会被确认。连续三次启动未确认后，下一次启动会回到原来的槽。共享启动器和用户数据不会回退。
 
