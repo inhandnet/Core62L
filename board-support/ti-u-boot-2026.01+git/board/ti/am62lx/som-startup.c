@@ -773,13 +773,29 @@ int startup_boot(void)
 	if (dev < 0)
 		goto stop;
 	printf("startup: boot medium %s (mmc%d)\n", dev ? "SD card" : "eMMC", dev);
-	/* Only an explicit ROM SD boot may start an installer. */
-	ret = dev ? boot_flasher() : 0;
-	if (ret)
+	/*
+	 * A signed installer takes priority over the system on either medium.
+	 * Check card detect first to keep an empty slot off the eMMC boot path.
+	 * Never pass a rejected installer to GPT handling on the same card.
+	 */
+	ret = 0;
+	if (dev || bsp_sd_card_inserted()) {
+		puts("startup: checking SD for " FLASHER_FILE "\n");
+		ret = boot_flasher();
+	}
+	if (ret && dev)
 		goto flasher_failed;
+	if (ret)
+		printf("startup: SDFLASH card not used (%d); booting the eMMC\n", ret);
 	boot_medium(dev, false);
-	if (!dev && bsp_sd_card_inserted())
+	if (!dev) {
+		/* Card detect may have settled or a rescue card may now be present. */
+		puts("startup: trying signed SD rescue\n");
+		ret = boot_flasher();
+		if (ret)
+			goto flasher_failed;
 		boot_medium(1, true);
+	}
 	goto stop;
  flasher_failed:
 	printf("startup: flasher did not boot (%d)\n", ret);

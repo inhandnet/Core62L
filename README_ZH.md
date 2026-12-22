@@ -10,7 +10,7 @@ Core62L-EVM 开发底板组成。当前开发目标为 TI AM62L31、1 GiB DDR4 �
 开发指南和产品资料由独立文档仓库维护。
 
 > **需要生成 SDFLASH、eMMC BURN 和 RAUC OTA 时，直接阅读[第 12 节](#ab)。**
-> 该流程使用外置密钥和独立的 A/B 布局，板测尚未完成。请勿将安装盘当作普通 SD 启动盘。
+> 该流程使用外置密钥和独立的 A/B 布局，板测尚未完成。**插着验签通过的刷机卡上电会自动清除 eMMC 用户区。**
 
 <a id="contents"></a>
 
@@ -482,7 +482,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev4 JOBS=4
+export VER=V1.1.0-dev5 JOBS=4
 unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
@@ -491,7 +491,7 @@ bash scripts/build-ab.sh
 | 文件名中的标识 | 用途与检查点 |
 | --- | --- |
 | `BURN-*.img` | eMMC 用户区初始镜像，包含启动器、双份环境、A 槽 FIT 与带哈希树的 EROFS。初始 GPT 只有 loader，首次启动时由 U-Boot 展开。 |
-| `SDFLASH-*.img.xz` | SD 安装盘。本版 U-Boot 仅在 ROM 从 SD 启动时运行安装器。旧版 U-Boot 可能从 eMMC 启动时也会自动运行可信的 SD 安装器。安装用 initramfs 校验核心板设备树、启动标志、目标介质、容量及压缩载荷，校验回读结果后最后写盘头。 |
+| `SDFLASH-*.img.xz` | SD 安装盘。从 1.1.2 起，A/B 启动器从 eMMC 或 SD 启动时均会检查刷机卡。安装用 initramfs 校验核心板设备树、启动标志、目标介质、容量及压缩载荷，校验回读结果后最后写盘头。 |
 | `Core62L-*.raucb` | RAUC verity 升级包，供同产品 A/B 系统使用。写非活动系统槽，独立判断是否需要更新共享启动器。 |
 
 `SHA256SUMS` 用于核对文件传输。完整流程还检查初始 GPT、双份环境 CRC、启动证书、
@@ -502,16 +502,33 @@ SPL 与内核及安装器 FIT 签名、dm-verity、RAUC 签名及实际解包内
 ### 在 EVM 上核对两种启动路径
 
 **安装器会自动清除并重写 eMMC 用户区。** 先备份需要保留的数据，确认可以清除后再操作。
-以下跳线位置仅适用于默认从 eMMC 启动、J10 为 2×20 排针的 Core62L-EVM V1.0。
+刷机由**本次实际运行的 U-Boot** 决定。各版本的 A/B 固件均强制校验安装器 FIT。
+刷机卡可重装同一版本或旧版本，RAUC 的版本限制只适用于 OTA。请妥善保管旧卡。
+
+#### 已安装 1.1.2 或更新的 A/B 启动器
+
+1. 开发和量产配置均默认检查刷机卡。保持 eMMC 启动设置，断电插卡后上电。
+   串口先显示 `startup: boot medium eMMC (mmc0)`，检测到卡时显示
+   `startup: checking SD for flasher.itb`。找到文件时显示 `SDFLASH card; starting the flasher`。
+   这行只表示开始尝试，随后还要检查签名及载荷。
+2. 无卡或普通数据卡继续启动 eMMC。U-Boot 拒绝刷机卡时会显示
+   `SDFLASH card not used` 并尝试 eMMC。若 eMMC 启动失败，先复查安装器，再尝试签名的 SD 救援系统。
+   由 ROM 直接从 SD 启动时，安装器被拒绝就停止，避免将该卡当作系统盘。
+3. 写入和校验期间保持供电。等到 `done:` 和 `written to the eMMC` 出现，核对版本后
+   拔卡，系统会自动重启。若改过跳线，按下方步骤先断电再恢复。
+
+#### 从 1.1.0 或 1.1.1 首次迁移
+
+这两版从 eMMC 启动时跳过刷机卡。只换卡上的引导文件无法改变板内启动器。
+以下步骤仅适用于默认从 eMMC 启动、J10 为 2×20 排针的 Core62L-EVM V1.0。
 若底板版本、排针或 1 脚标记不符，请先核对对应底板原理图。
 
 1. 完全断电。从 J10 的 1、2 脚一端数，第 15 对是 **29–30**。用跳帽横跨这一对
-   （BOOTMODE[9] 置 1），保留其余跳线，插入 SDFLASH 卡再上电。
-2. 串口应依次出现 `Trying to boot from MMC2`、`startup: boot medium SD card (mmc1)`
-   和 `SDFLASH card; starting the flasher`。若显示 `MMC1` 和 `eMMC (mmc0)`，
-   说明加载的是板上的启动器。先核对版本和启动选择。写入和校验期间保持供电。
-3. 等到 `done:` 且提示 `written to the eMMC` 后，先断电，再拔卡并恢复原跳线。
-   带电拔卡会触发重启。重新上电，核对 `startup: boot medium eMMC (mmc0)` 和新版本。
+   （BOOTMODE[9] 置 1），保留其余跳线，插入新版 SDFLASH 卡再上电。
+2. 串口应出现新版启动器、`Trying to boot from MMC2`、`startup: boot medium SD card (mmc1)`
+   和 `SDFLASH card; starting the flasher`。若看到旧版和 `MMC1`，先核对启动选择。
+3. 等到 `done:` 和 `written to the eMMC` 后，先断电，再拔卡并恢复原跳线。
+   重新上电，核对 `startup: boot medium eMMC (mmc0)` 和新版本。
 
 SDFLASH 采用 `conf-core`，串口型号应为 `InHand Core62L (core only)`，只使用刷机所需的核心板资源。
 安装完成并拔卡后，系统由 `conf-evm` 加载完整底板设备树，型号应为 `InHand Core62L on Core62L-EVM`。

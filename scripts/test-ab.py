@@ -7,6 +7,82 @@ from pathlib import Path
 R=Path(__file__).resolve().parents[1]
 S=R/"filesystem/overlay/usr/lib/som-ota"
 class Installer(unittest.TestCase):
+    def test_boot_media(self):
+        """Run startup_boot with simulated media. A successful boot never returns."""
+        src = R / "board-support/ti-u-boot-2026.01+git/board/ti/am62lx/som-startup.c"
+        code = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static int rom, present, card, emmc_failed, retry_card;
+static int bsp_boot_device(void) { return rom; }
+static bool bsp_sd_card_inserted(void) { putchar('D'); return present; }
+static void udelay(int us) { putchar('!'); exit(0); }
+
+static int boot_flasher(void)
+{
+    putchar('F');
+    if (card == 1) {
+        putchar('I');
+        exit(0);
+    }
+    return card; /* zero for ordinary media, negative on rejection */
+}
+
+static int boot_medium(int dev, bool rescue)
+{
+    assert(!rescue || dev == 1);
+    putchar(rescue ? 'R' : dev ? 'S' : 'E');
+    if (dev || !emmc_failed)
+        exit(0);
+    card = retry_card;
+    return -1;
+}
+
+#define printf(...) ((void)0)
+#define puts(...) ((void)0)
+"""
+        source = src.read_text()
+        start = source.index("int startup_boot(void)")
+        code += source[start:source.index("\n}", start) + 2]
+        code += r"""
+int main(int argc, char **argv)
+{
+    assert(argc == 6);
+    rom = atoi(argv[1]);
+    present = atoi(argv[2]);
+    card = atoi(argv[3]);
+    emmc_failed = atoi(argv[4]);
+    retry_card = atoi(argv[5]);
+    startup_boot();
+    return 1;
+}
+"""
+        # D detect, F check flasher, I install, E eMMC, S SD, R rescue, ! halt.
+        # Card status stands for the result of the separate FIT verification.
+        cases = [
+            ("empty slot",           (0, 0,  0, 0,  0), "DE"),
+            ("valid on eMMC boot",   (0, 1,  1, 0,  0), "DFI"),
+            ("ordinary SD",          (0, 1,  0, 0,  0), "DFE"),
+            ("rejected on eMMC",     (0, 1, -1, 0,  0), "DFE"),
+            ("SD installer",         (1, 1,  1, 0,  0), "FI"),
+            ("rejected on SD",       (1, 1, -1, 0,  0), "F!"),
+            ("SD system",            (1, 1,  0, 0,  0), "FS"),
+            ("late installer",       (0, 0,  0, 1,  1), "DEFI"),
+            ("signed rescue path",   (0, 1,  0, 1,  0), "DFEFR"),
+            ("bad installer twice",  (0, 1, -1, 1, -1), "DFEF!"),
+            ("unknown ROM device",  (-1, 1,  1, 0,  0), "!"),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            exe = Path(folder) / "boot"
+            sp.run(["cc", "-x", "c", "-o", exe, "-"], input=code, text=True, check=True)
+            for name, args, expected in cases:
+                with self.subTest(name=name):
+                    events = sp.check_output([exe, *map(str, args)], text=True, timeout=3)
+                    self.assertEqual(events, expected)
+
     def test_boot_intent(self):
         digest = runpy.run_path(str(R/"scripts/core62l-image.py"))["legacy_marker_digest"]
         self.assertEqual(digest(None), "")

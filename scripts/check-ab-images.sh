@@ -94,6 +94,16 @@ for img in "$p/fitImage" "$w/flasher.itb"; do
     "$tools/dumpimage" -T flat_dt -p 1 -o "$w/${img##*/}.lz4" "$img" >/dev/null
 done
 echo 'PASS SDFLASH contains identical BURN, loader, boot certificates and three signed FITs'
+# Test the loader's required configuration key on a disposable installer copy.
+cp "$w/flasher.itb" "$w/unsigned.itb"
+fdtput -r "$w/unsigned.itb" /configurations/conf-core/signature
+if "$tools/fit_check_sign" -f "$w/unsigned.itb" -k "$p/control.dtb" > "$w/reject" 2>&1; then
+    echo 'Unsigned SD installer was accepted' >&2
+    exit 1
+fi
+grep -Fq 'Failed to verify required signature' "$w/reject"
+echo 'PASS required FIT signature rejects an unsigned SD installer'
+
 read_member() {
     lz4 -dc "$w/$1.lz4" | cpio --quiet -i --to-stdout "$2" "/$2" "./$2"
 }
