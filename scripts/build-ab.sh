@@ -25,7 +25,7 @@ export OUT BASE KEYS POLICY
 POLICY=$(realpath -e "${POLICY:-configs/security.toml}")
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(date +%s)}
 export JOBS=${JOBS:-4} RAUC=${RAUC:-rauc} VER
-export LOADER_VERSION=${LOADER_VERSION:-1.1.0}
+export LOADER_VERSION=${LOADER_VERSION:-1.1.1}
 [[ $VER =~ ^V[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ && $JOBS =~ ^[1-9][0-9]*$ ]]
 [[ $SOURCE_DATE_EPOCH =~ ^[0-9]+$ && $LOADER_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$KEYS/" != "$OUT/"* && "$OUT/" != "$KEYS/"* && "$OUT/" != "$PWD/board-support/"* ]]

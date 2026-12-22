@@ -482,7 +482,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev3 JOBS=4
+export VER=V1.1.0-dev4 JOBS=4
 unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
@@ -570,7 +570,22 @@ FIT 公钥不一致的包。已锁定芯片不能通过修改文件更换启动�
 [layout.toml](layout/layout.toml) 定义 loader 和两套 32 MiB boot、384 MiB rootfs，
 审计与持久化分区各 32 MiB，余下空间给 userdata。系统 initramfs 校验 dm-verity，
 将签名策略与只读根文件系统叠加到可写用户层。出厂从已确认的 A 启动，B 留空。
-串口 115200 8N1 完成首次管理员登记并重启，root 保持锁定。主网口 DHCP，
+
+#### 首次串口登录
+
+经授权使用 SD 刷机时，等串口显示 `done`，拔卡后从 eMMC 启动。
+串口为 UART0，115200 8N1。全新镜像未提供账号配置文件时，在 `login:` 输入 `debian`，
+然后设置并确认新密码，至少 12 个字符、包含至少三类字符。没有共享初始密码。
+首次登录提示由本机登记程序提供。密码留空、Ctrl+C 或 Ctrl+D 都可返回登录提示。
+登记完成前 SSH 和常规会话保持关闭。完成后自动重启，用刚设置的密码登录。root 保持锁定。
+
+计时请用同一外部时钟记录上电和串口首次可交互提示，分别记录首次设置与日常冷启动。
+上电至登录目标为 20 秒，仍需实测。内核时间戳不包含 ROM 和引导程序阶段。
+保留内核消息和服务状态行，PID 1 日志级别为 notice，其 INFO 消息也不会保存在 journal 中。
+串口登录可与网络和外设初始化并行。可选触屏初次识别两次均无应答时跳过，
+接屏时仍需验证触摸输入。无线法规库使用上游签名，检查 cfg80211 无验签告警。
+
+主网口 DHCP，
 直连口静态地址 `192.168.4.100/24`，使用 NetworkManager。
 以下为板测时的只读命令，安全策略和升级均可通过 SDK 及 Linux 工具管理，无需额外管理程序。
 

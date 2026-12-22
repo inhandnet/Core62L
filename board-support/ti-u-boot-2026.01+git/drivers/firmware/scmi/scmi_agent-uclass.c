@@ -335,6 +335,7 @@ int devm_scmi_process_msg(struct udevice *dev, struct scmi_msg *msg)
 static int scmi_fill_base_info(struct udevice *agent, struct udevice *dev)
 {
 	struct scmi_agent_priv *priv = dev_get_uclass_plat(agent);
+	u32 attributes;
 	int ret;
 
 	ret = scmi_base_protocol_version(dev, &priv->version);
@@ -376,8 +377,17 @@ static int scmi_fill_base_info(struct udevice *agent, struct udevice *dev)
 		return ret;
 	}
 
-	ret = scmi_base_discover_agent(dev, 0xffffffff,
-				       &priv->agent_id, &priv->agent_name);
+	/* Ask first: TF-A reports unsupported optional commands as errors.
+	 * A failed transport must not be confused with a missing command.
+	 */
+	ret = scmi_base_protocol_message_attrs(dev, SCMI_BASE_DISCOVER_AGENT,
+					       &attributes);
+	if (ret == -ENOENT)
+		ret = -EOPNOTSUPP;
+	else if (!ret)
+		ret = scmi_base_discover_agent(dev, 0xffffffff,
+					       &priv->agent_id,
+					       &priv->agent_name);
 	if (ret) {
 		if (ret != -EOPNOTSUPP) {
 			dev_err(dev,
