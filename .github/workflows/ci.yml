@@ -32,6 +32,8 @@ jobs:
             .github
             .githooks
             rootfs
+            layout
+            filesystem
             scripts
             tests
             board-support/ti-u-boot-2026.01+git/board/ti/am62lx
@@ -44,6 +46,8 @@ jobs:
           test -x .githooks/commit-msg
           sh -n .githooks/commit-msg
           /usr/bin/python3 -B -m unittest discover -s tests -v
+      - name: Test A/B boot, audit and OTA policy without hardware
+        run: /usr/bin/python3 -IB scripts/test-ab.py
       - name: Check the PR title and every proposed commit
         if: github.event_name == 'pull_request'
         env:

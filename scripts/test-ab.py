@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise the actual slot code and userspace in private scratch directories."""
+import io, tarfile, runpy, subprocess as sp, tempfile, unittest, re
+from pathlib import Path
+
+R=Path(__file__).resolve().parents[1]
+S=R/"filesystem/overlay/usr/lib/som-ota"
+class Local(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=d=Path(tmp.name)
+        (d/"env").write_text((R/"layout/bootctl-default.env").read_text())
+        (d/"cmdline").write_text("rauc.slot=A som.bootdev=mmc0\n")
+        (d/"mounts").write_text("dev /audit ext4 rw 0 0\ndev /userdata ext4 rw 0 0\n")
+        (d/"run/som/layers/security/etc/som").mkdir(parents=True)
+        (d/"run/som/lower/etc").mkdir(parents=True)
+        (d/"audit").mkdir()
+        (d/"run/som/lower/etc/som-release").write_text("SOM_VERSION=V1.1.0\n")
+        (d/"run/som/layers/security/etc/som/ota.conf").write_text("OTA_ROLLBACK=current\nOTA_COMPATIBLE=Core62L\n")
+        # Substitute only I/O edges. No block devices, host logging or actual provisioning.
+        for name in ("backend","audit-boot","audit-log","lib.sh","mark-good","pre-install"):
+            t=(S/name).read_text()
+            for a,b in (("/usr/lib/som-ota/",str(d)+"/"),("/proc/cmdline",str(d/"cmdline")),
+                        ("/proc/mounts",str(d/"mounts")),("/run/som",str(d/"run/som")),
+                        ("=/audit/","="+str(d/"audit")+"/"),("chmod 0700 /audit",":"),
+                        ("sync /audit",":"),("/var/lib/core62l-enroll/ready",str(d/"ready")),
+                        ("exec /usr/sbin/efuse arm","exit 97")):
+                t=t.replace(a,b)
+            (d/name).write_text(t)
+        for name,contents in {
+            "fw_printenv":'grep "^$4=" "$AB_TMP/env" | cut -d= -f2-',
+            "fw_setenv":'while IFS="=" read -r k v; do sed -i "s/^$k=.*/$k=$v/" "$AB_TMP/env"; done',
+            "logger":"exit 0", "busybox":"exit 1", "chattr":"exit 0", "sync":"exit 0",
+            "dmsetup":"echo '0 123 verity V'",
+            "rauc":'test "$*" = "status mark-good" && exec sh "$AB_TMP/backend" set-state B good',
+        }.items():
+            f=d/name
+            f.write_text("#!/bin/sh\nset -eu\n"+contents+"\n")
+            f.chmod(0o700)
+    def invoke(self,name,*args,rc=0,extra=None):
+        result=sp.run(["/bin/sh", self.d/name,*args],capture_output=True,text=True,
+                      env={"PATH":str(self.d)+":/usr/bin:/bin","AB_TMP":str(self.d),
+                           "RAUC_BUNDLE_MOUNT_POINT":str(self.d), **(extra or {})})
+        self.assertEqual(result.returncode,rc,result.stderr+result.stdout)
+        return result.stdout.strip()
+    def test_slot_trial_and_confirmation(self):
+        self.assertEqual(self.invoke("backend","get-primary"),"A")
+        self.invoke("backend","set-state","A","bad",rc=1)
+        self.invoke("backend","set-primary","B")
+        self.assertEqual(self.invoke("backend","get-primary"),"B")
+        self.assertIn("BOOT_B_SUCCESSFUL=0",(self.d/"env").read_text())
+        (self.d/"cmdline").write_text("rauc.slot=B som.bootdev=mmc0\n")
+        self.invoke("audit-boot")
+        self.invoke("mark-good",rc=1)
+        self.assertIn("BOOT_B_SUCCESSFUL=0",(self.d/"env").read_text())
+        (self.d/"ready").touch()
+        self.invoke("mark-good")
+        self.assertIn("BOOT_B_SUCCESSFUL=1",(self.d/"env").read_text())
+        self.assertIn("ota-confirm",(self.d/"audit/som.log").read_text())
+        self.assertFalse((self.d/"audit/.ota-pending").exists())
+        self.invoke("backend","set-primary","C",rc=2)
+    def test_rollback_audit(self):
+        self.invoke("backend","set-primary","B")
+        self.invoke("backend","set-state","B","bad")
+        self.invoke("audit-boot")
+        self.assertIn("ota-rollback from=B to=A",(self.d/"audit/som.log").read_text())
+    def test_fit_transition_refused_before_mount(self):
+        (self.d/"manifest.raucm").write_text("[update]\ncompatible=Core62L\nversion=V1.1.1\n")
+        (self.d/"run/som/layers/security/etc/som/fit.sha256").write_text("a"*64+"\n")
+        with tarfile.open(self.d/"loader.tar","w") as archive:
+            for name,data in (("FIT_SHA256",b"b"*64+b"\n"),("LOADER_VERSION",b"1.2.0\n"),("tiboot3.bin",b"test")):
+                member=tarfile.TarInfo(name)
+                member.size=len(data)
+                archive.addfile(member,io.BytesIO(data))
+        # No actual block device, mount or system logger is available to the test.
+        for tool in ("mount","umount"):
+            f=self.d/tool
+            f.write_text("#!/bin/sh\nexit 96\n")
+            f.chmod(0o700)
+        self.invoke("pre-install",rc=1,extra={"RAUC_TARGET_SLOTS":"1",
+                    "RAUC_IMAGE_CLASS_1":"loader","RAUC_IMAGE_NAME_1":"loader.tar"})
+        self.assertIn("ota-reject reason=fit-trust",(self.d/"audit/som.log").read_text())
+    def test_policy(self):
+        for product,version,rc in (("Core62L","V1.1.1",0),("Other","V1.1.1",1),
+                                   ("Core62L","V1.0.9",1),("Core62L","invalid",1)):
+            (self.d/"manifest.raucm").write_text(f"[update]\ncompatible={product}\nversion={version}\n")
+            self.invoke("pre-install",rc=rc)
+        log=(self.d/"audit/som.log").read_text()
+        for reason in ("version","compatible","rollback"):
+            self.assertIn("ota-reject reason="+reason, log)
+    def test_audit_rotation_and_redaction(self):
+        f=self.d/"audit/som.log"
+        self.invoke("audit-log","boot")
+        self.assertEqual(f.stat().st_mode & 0o777,0o600)
+        self.invoke("audit-log","second")
+        self.assertEqual(len(f.read_text().splitlines()),2)
+        self.assertTrue(f.read_bytes().endswith(b"\n"))
+        f.write_bytes(b"a"*1048576)
+        self.invoke("audit-log","next")
+        self.assertEqual(f.with_suffix(".log.1").stat().st_size,1048576)
+        self.assertIn("next",f.read_text())
+        event=runpy.run_path(str(S/"audit-access"))["event"]
+        self.assertEqual(event("sshd-session","Failed password for example from 192.0.2.1 port 22 ssh2")[0],"login-failed")
+        e=event("sudo","tester : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/echo hidden-test-argument")
+        self.assertEqual(e[0],"sudo")
+        self.assertNotIn("hidden-test-argument",str(e))
+    def test_pending_factory_request_must_follow_active_slot(self):
+        # If B fails before Linux starts and A boots instead, A must never
+        # arm the pending factory request installed with B.
+        self.invoke("backend","set-primary","B")
+        state=self.d/"env"
+        state.write_text(state.read_text().replace("EFUSE_REQ=0","EFUSE_REQ=2"))
+        (self.d/"ready").touch()
+        self.invoke("mark-good",rc=1)
+        self.assertIn("EFUSE_REQ=2",state.read_text())
+        self.invoke("backend","set-state","B","bad")
+        self.invoke("audit-boot")
+        self.assertIn("EFUSE_REQ=0",state.read_text())
+    def test_uboot_slot_engine(self):
+        c=(R/"board-support/ti-u-boot-2026.01+git/board/ti/am62lx/som-startup.c").read_text()
+        code="""#include <stdbool.h>
+#include <stdio.h>
+#include <assert.h>
+#include <setjmp.h>
+#define ARRAY_SIZE(x) (sizeof(x)/sizeof(*x))
+typedef unsigned u32;
+struct blk_desc {};
+static jmp_buf jump;
+static int selected,writes,error,boot_mmcdev;
+static int try_slot(struct blk_desc *d,char s,bool ro) {selected=s; longjmp(jump,1);}
+static int save_bootctl(void) {writes++; return error;}
+"""
+        code+=re.search(r"#define BOOT_TRIES\s+\d+",c)[0]+"\n"
+        code+=c[c.index("struct slot_state {"):c.index("static int slot_value")]
+        code+=c[c.index("enum slot_action {"):c.index("/* bootctl unreadable")]
+        code+="""
+static int boot(void) {
+    if (setjmp(jump)==0) { boot_slots(NULL); return -1; }
+    return selected;
+}
+int main(void) {
+    bootctl.slot[0]=(struct slot_state){true,true,0};
+    assert(boot()=='A' && !writes);
+    bootctl.active=1; bootctl.slot[1]=(struct slot_state){true,false,0};
+    error=1; assert(boot()=='A' && !bootctl.slot[1].tries); error=0;
+    for (int i=1;i<=3;i++) { assert(boot()=='B'); assert(bootctl.slot[1].tries==i); }
+    assert(boot()=='A' && !bootctl.slot[1].bootable && bootctl.active==0);
+    bootctl.active=1; bootctl.slot[1]=(struct slot_state){true,true,0};
+    writes=0; assert(boot()=='B' && !writes);
+    return 0;
+}
+"""
+        sp.run(["cc","-x","c","-o",self.d/"slots","-"],input=code,text=True,check=True)
+        sp.run([self.d/"slots"],check=True,stdout=sp.DEVNULL)
+if __name__=="__main__":
+    unittest.main(verbosity=2)

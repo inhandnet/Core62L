@@ -1,0 +1,15 @@
+#!/bin/sh
+# udev: dm-verity reported a corrupted block of the base layer (dm device
+# rootfs) or of the customer layer (dm device custom).
+# Usage: audit-verity <rootfs|custom> <0 data | 1 metadata>,<block>
+# Only the first report per device of a boot is audited (the kernel log keeps
+# up to 100); one found before /audit is mounted is recorded later by
+# audit-boot from the device status.
+. /usr/lib/som-ota/lib.sh
+
+case "$1" in rootfs) layer=base ;; custom) layer=custom ;; *) exit 0 ;; esac
+grep -qs ' /audit ' /proc/mounts || exit 0
+mkdir -p /run/som
+mkdir "/run/som/verity-reported-$1" 2>/dev/null || exit 0
+case "${2%%,*}" in 0) type=data ;; 1) type=metadata ;; *) type=unknown ;; esac
+audit_log verity-corruption "slot=$(cmdline_arg rauc.slot)" "layer=$layer" "type=$type" "block=${2#*,}"

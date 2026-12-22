@@ -1,0 +1,166 @@
+#!/bin/busybox sh
+# Core62L A/B signed early userspace. Boot parameters come from U-Boot.
+# Layer priority: writable userdata, signed SDK policy, verified EROFS base.
+/bin/busybox mkdir -p /proc /sys /dev /run /var/lock /usr/bin /usr/sbin /sbin
+/bin/busybox --install -s
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev
+
+# Full paths: busybox's own applets (e.g. its ext2-only mke2fs) take precedence over PATH.
+MKE2FS=/usr/sbin/mke2fs E2FSCK=/usr/sbin/e2fsck BLKID=/usr/sbin/blkid
+DMSETUP=/usr/sbin/dmsetup FW_PRINTENV=/usr/bin/fw_printenv FW_SETENV=/usr/bin/fw_setenv
+
+log() { echo "<6>core62l-init: $*" > /dev/kmsg; }	# KERN_INFO
+fatal() {
+	echo "<3>core62l-init: FATAL: $*" > /dev/kmsg	# KERN_ERR
+	echo "core62l-init: FATAL: $*" > /dev/console
+	while :; do sleep 3600; done	# the hardware watchdog resets the board
+}
+
+SLOT= DEV= FALLBACK=0 DEGRADED=
+for arg in $(cat /proc/cmdline); do
+	case "$arg" in
+	rauc.slot=A) SLOT=A ;;
+	rauc.slot=B) SLOT=B ;;
+	som.bootdev=mmc[0-9]) DEV="mmcblk${arg#som.bootdev=mmc}" ;;
+	som.bootctl=fallback) FALLBACK=1 ;;
+	esac
+done
+[ -n "$SLOT" ] && [ -n "$DEV" ] || fatal "rauc.slot or som.bootdev missing"
+[ "$SLOT" = A ] && OTHER=B || OTHER=A
+SLOT_LC="$(echo "$SLOT" | tr AB ab)"
+
+# Print the device node of the GPT partition named $1 on the boot medium.
+part() {
+	local u
+	for u in /sys/class/block/"$DEV"p*/uevent; do
+		[ -e "$u" ] || continue
+		if grep -qx "PARTNAME=$1" "$u"; then
+			echo "/dev/$(sed -n 's/^DEVNAME=//p' "$u")"
+			return 0
+		fi
+	done
+	return 1
+}
+
+i=0
+until part "rootfs_$SLOT_LC" >/dev/null; do
+	i=$((i + 1))
+	[ "$i" -le 100 ] || fatal "/dev/$DEV or its partitions not found"
+	sleep 0.05
+done
+
+# fw_setenv / fw_printenv: redundant bootctl copies at fixed offsets before
+# loader, outside GPT (layout/layout.toml).
+printf '/dev/%s 0x40000 0x2000\n/dev/%s 0x60000 0x2000\n' "$DEV" "$DEV" > /etc/fw_env.config
+
+# The slot image is bad: let U-Boot try the other slot. A trial slot is
+# counted by U-Boot on the next boot; a confirmed slot is never disabled, the
+# active slot is switched only when the other one is confirmed and bootable.
+rootfs_failed() {
+	log "rootfs of slot $SLOT failed: $1"
+	if [ "$FALLBACK" = 0 ] && [ "$($FW_PRINTENV -n "BOOT_${SLOT}_SUCCESSFUL" 2>/dev/null)" = 1 ]; then
+		if [ "$($FW_PRINTENV -n "BOOT_${OTHER}_BOOTABLE" 2>/dev/null)" = 1 ] &&
+		   [ "$($FW_PRINTENV -n "BOOT_${OTHER}_SUCCESSFUL" 2>/dev/null)" = 1 ]; then
+			$FW_SETENV BOOT_ACTIVE "$OTHER" || fatal "cannot switch to slot $OTHER"
+			log "BOOT_ACTIVE switched to $OTHER"
+		else
+			fatal "slot $SLOT is bad and slot $OTHER is not a confirmed slot"
+		fi
+	fi
+	sync
+	reboot -f
+}
+
+. /etc/verity.conf
+ROOTDEV="$(part "rootfs_$SLOT_LC")"
+SECTORS=$((VERITY_DATA_BLOCKS * VERITY_BLOCK_SIZE / 512))
+$DMSETUP create --noudevsync --readonly rootfs --table \
+	"0 $SECTORS verity 1 $ROOTDEV $ROOTDEV $VERITY_BLOCK_SIZE $VERITY_BLOCK_SIZE $VERITY_DATA_BLOCKS $VERITY_HASH_START $VERITY_ALG $VERITY_ROOT_HASH $VERITY_SALT" ||
+	rootfs_failed "dm-verity setup"
+$DMSETUP mknodes rootfs
+mkdir -p /lower
+mount -t erofs -o ro /dev/mapper/rootfs /lower || rootfs_failed "erofs mount"
+log "slot $SLOT rootfs verified ($ROOTDEV)"
+
+# SDK policy is covered by the FIT signature.
+mkdir -p /layers/security
+mount -t tmpfs -o mode=0755,nosuid,nodev,size=16m tmpfs /layers/security &&
+	cp -a /security/. /layers/security/ &&
+	mount -o remount,ro /layers/security || rootfs_failed "security layer"
+LOWER=/layers/security
+
+LOWER="$LOWER:/lower"
+
+# Format a blank partition (no filesystem signature) on first use, repair an
+# existing one with e2fsck, then mount it. Never reformat a damaged one.
+prepare() {
+	local name="$1" dir="$2" opts="$3" dev rc
+	dev="$(part "$name")" || { log "$name: partition missing"; return 1; }
+	if ! $BLKID "$dev" | grep -q ' TYPE='; then
+		# No destructive recovery on an I/O failure or unrecognized data.
+		dd if="$dev" of=/tmp/first-mib bs=1M count=1 2>/dev/null || return 1
+		[ "$(wc -c </tmp/first-mib)" -eq 1048576 ] || return 1
+		[ "$(tr -d '\000' </tmp/first-mib | wc -c)" -eq 0 ] || return 1
+		log "$name: blank, creating ext4"
+		$MKE2FS -t ext4 -q -F -E nodiscard -L "$name" "$dev" || return 1
+	else
+		$E2FSCK -p "$dev" >/dev/null 2>&1
+		rc=$?
+		[ "$rc" -lt 4 ] || { log "$name: e2fsck failed ($rc)"; return 1; }
+	fi
+	mkdir -p "$dir"
+	mount -t ext4 -o "$opts" "$dev" "$dir"
+}
+
+if ! prepare userdata /mnt/userdata defaults; then
+	DEGRADED="${DEGRADED}userdata "
+	mkdir -p /mnt/userdata
+	mount -t tmpfs -o mode=0755 tmpfs /mnt/userdata
+fi
+mkdir -p /mnt/userdata/.overlay/upper /mnt/userdata/.overlay/work /newroot
+if ! mount -t overlay overlay -o \
+	lowerdir=$LOWER,upperdir=/mnt/userdata/.overlay/upper,workdir=/mnt/userdata/.overlay/work /newroot; then
+	DEGRADED="${DEGRADED}overlay "
+	mkdir -p /mnt/volatile
+	mount -t tmpfs -o mode=0755 tmpfs /mnt/volatile
+	mkdir -p /mnt/volatile/upper /mnt/volatile/work
+	mount -t overlay overlay -o \
+		lowerdir=$LOWER,upperdir=/mnt/volatile/upper,workdir=/mnt/volatile/work /newroot ||
+		fatal "overlay"
+fi
+
+prepare persist /mnt/persist nosuid,nodev || DEGRADED="${DEGRADED}persist "
+prepare audit /mnt/audit nosuid,nodev,noexec || DEGRADED="${DEGRADED}audit "
+
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /newroot/run
+mkdir -p /newroot/run/som/lower
+mount --move /lower /newroot/run/som/lower
+for l in security; do
+	if grep -q " /layers/$l " /proc/mounts; then
+		mkdir -p "/newroot/run/som/layers/$l"
+		mount --move "/layers/$l" "/newroot/run/som/layers/$l"
+	fi
+done
+for p in userdata persist audit; do
+	grep -q " /mnt/$p " /proc/mounts && mount --move "/mnt/$p" "/newroot/$p"
+done
+mkdir -p /newroot/userdata/docker /newroot/var/lib/docker
+mount --bind /newroot/userdata/docker /newroot/var/lib/docker
+if [ -n "$DEGRADED" ]; then
+	echo "$DEGRADED" > /newroot/run/som/degraded
+	log "degraded: $DEGRADED"
+fi
+
+# Read policy directly from this boot's signed initramfs, including after OTA.
+for conf in pam.d/common-password pam.d/common-auth security/faillock.conf ssh/sshd_config.d/00-core62l.conf; do
+	mount --bind "/newroot/run/som/layers/security/etc/$conf" "/newroot/etc/$conf" ||
+		rootfs_failed "policy mount"
+done
+mount --move /dev /newroot/dev
+mount --move /sys /newroot/sys
+mount --move /proc /newroot/proc
+exec switch_root /newroot /sbin/init

@@ -1,0 +1,7 @@
+#!/bin/sh
+# audit-log <event> [key=value...]: write one security audit record (the same
+# format, rotation and protection as audit_log in lib.sh), for programs that
+# are not shell scripts.
+. /usr/lib/som-ota/lib.sh
+[ $# -ge 1 ] || { echo "usage: audit-log <event> [key=value...]" >&2; exit 2; }
+audit_log "$@"

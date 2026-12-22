@@ -1,0 +1,4 @@
+# dm-verity found a corrupted block of the root filesystem (framework 5.3). Only the devices set
+# up by the initramfs, rootfs (base layer) and custom (customer layer): RAUC also uses dm-verity
+# for bundles, and a corrupted bundle must not be recorded as rootfs corruption.
+ACTION=="change", SUBSYSTEM=="block", KERNEL=="dm-*", ATTR{dm/name}=="rootfs|custom", ENV{DM_VERITY_ERR_BLOCK_NR}=="?*", RUN+="/usr/lib/som-ota/audit-verity $attr{dm/name} $env{DM_VERITY_ERR_BLOCK_NR}"

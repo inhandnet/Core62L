@@ -11,6 +11,10 @@ This repository contains the board sources, build and verification tools,
 system configuration and release automation. Product guides belong in the
 separate product documentation repository.
 
+> **For SDFLASH, eMMC BURN and RAUC OTA, start with [section 12](#ab).**
+> This path uses external credentials and a separate A/B layout. Board testing is pending.
+> The SD installer erases eMMC when it runs.
+
 <a id="contents"></a>
 
 ## Contents
@@ -26,6 +30,7 @@ separate product documentation repository.
 9. [SD layout and preflight checks](#partition)
 10. [First boot and board verification](#board)
 11. [Local checks, GitHub Actions and releases](#ci)
+12. [Core62L-EVM A/B firmware and security settings](#ab)
 
 <a id="overview"></a>
 
@@ -82,8 +87,8 @@ The template accepts a bilingual summary in the body. CI checks both the PR
 title and each new commit.
 
 Use a disposable Ubuntu 24.04 x86-64 host, a case-sensitive filesystem and
-a path without whitespace. Run the build as a normal user. Only the
-dependency installer uses sudo. Review it before running. Check available
+a path without whitespace. Run the build as a normal user. The dependency installer
+and section 12 root filesystem assembly use sudo. Review it before running. Check available
 space for the compiler, kernel objects and disk images. Each uncompressed
 development disk is 2 GiB and staging requires additional space.
 
@@ -482,3 +487,157 @@ The signing key stays offline. A green CI run does not authorize a release.
 
 See [contributing](CONTRIBUTING.md), [security reporting](SECURITY.md),
 [TI source baseline](VENDOR_BASELINE.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
+
+<a id="ab"></a>
+
+## 12. Core62L-EVM A/B firmware and security settings
+
+Use this path for the AM62L31 with 1 GiB DDR4 and 8 GB eMMC. Sections 3–10 cover the
+separate SD development system. **Booting SDFLASH erases and rewrites the eMMC user area.**
+The older SD layout cannot install this OTA directly. These host commands create and
+check regular files only. Leave the board disconnected.
+
+### Build the three artifacts
+
+Follow section 2 for host dependencies and section 3 for the compiler. Also install
+Python 3.11+, OpenSSL, `erofs-utils`, `cryptsetup-bin` (including `veritysetup`),
+`gdisk`, `mtools`, `dosfstools`, `cpio`, `lz4`, `zstd`, `xz-utils`, `squashfs-tools`
+and a verity-capable host RAUC (tested with 1.13, set `RAUC` to override the executable).
+EROFS assembly uses sudo to preserve ownership and permissions.
+
+Obtain a trusted Debian 13 ARM64 base archive matching [base.sha256](filesystem/debian/base.sha256).
+The archive is an external input. Check its provenance and digest before building.
+To prepare a replacement, review the [package list](filesystem/debian/packages.list)
+and [recipe](filesystem/debian/build.sh). On an isolated, networked host with `mmdebstrap`
+and AArch64 QEMU binfmt registered, run
+`sudo bash filesystem/debian/build.sh "$HOME/core62l-inputs/new-base.tar.zst"`.
+Package repositories change over time. Review accounts, permissions, firmware,
+dependencies and redistribution rights before updating the local digest pin and BASE.
+Investigate any unexplained checksum mismatch.
+
+Run from the repository root. For an existing credential directory, skip `init-test`.
+Keep `KEYS` outside the checkout and output tree. Use paths without whitespace.
+Create the parent directory of OUT first.
+
+```bash
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
+export BASE="$HOME/core62l-inputs/base.tar.zst"
+export KEYS="$HOME/core62l-keys/dev-01"
+export OUT="$HOME/core62l-build-01"
+export VER=V1.1.0-dev1 JOBS=4
+unset BUILD_DIR FACTORY_RECORD POLICY
+python3 -IB scripts/sdk-security.py init-test --keys "$KEYS"
+python3 -IB scripts/sdk-security.py check --keys "$KEYS"
+bash scripts/build-ab.sh
+(cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
+```
+
+| File pattern | Purpose and checks |
+| --- | --- |
+| `*BURN-*.img` | Initial eMMC user-area image with loader, redundant environment, A-slot FIT and EROFS with its hash tree. The initial GPT names only the loader. U-Boot expands it at first boot. |
+| `*SDFLASH-*.img.xz` | SD installer. Only a ROM SD boot with a signed installer can start it. Its dedicated initramfs checks the carrier, media, capacity and compressed payload, verifies readback and writes the disk head last. |
+| `Core62L-*.raucb` | RAUC verity bundle for a matching A/B installation. Updates the inactive system slot and evaluates the shared loader separately. |
+
+`SHA256SUMS` detects transfer errors. The full workflow also checks the initial GPT,
+redundant environment CRCs, boot certificates, SPL, system and installer FIT signatures,
+dm-verity and the signed RAUC contents. The installer must contain an exact copy of
+BURN. The loader, FIT and rootfs in the bundle must match the bytes in BURN.
+`PENDING-VALIDATION.txt` indicates that board testing is outstanding. Keep these test
+keys and the example development version out of production and release workflows.
+
+### Configure security and replace credentials
+
+Edit [security.toml](configs/security.toml) or point `POLICY` at a local copy.
+Configure SSH password authentication, password length and complexity, lockout,
+access auditing, anti-rollback and provisioning. The running system controls downgrade
+checks. Use `current` to refuse older firmware, `minimum` for an explicit floor or
+`none` to disable the version limit. Boot fallback remains available. Verify serial
+and public-key access before disabling SSH passwords. The signed system initramfs
+carries both policy and RAUC trust.
+
+| Relative to KEYS | Purpose and requirements |
+| --- | --- |
+| `boot/custMpk.key`, `boot/custMpk.crt` | TI boot chain and SPL. RSA-4096, exponent 65537, matching PEM private key and X.509 certificate. |
+| `fit/core62l.key`, `fit/core62l.crt` | System and installer FIT. Use a separate pair with the same parameters. |
+| `optee/ta-public.pem` | Independent trusted application verification key for OP-TEE. OpenSSL public PEM, RSA-3072 or 4096, exponent 65537. BL32 only needs the public key. |
+| `ota/signer.key`, `ota/signer.crt`, `ota/keyring.pem` | RAUC key and signing certificate. The keyring contains public verification certificates in PEM format. |
+| `release/signer.txt`, `release/core62l.gpg` | Optional release signing fingerprint and public GPG keyring. Keep the release signing key on a separate signing host. |
+
+Use distinct keys, mode 0700 on the credential directory and 0600 or 0400 on signing
+keys. Local signing must work non-interactively. Never upload the key directory,
+factory records or the full output tree. Test directories have a `TEST-ONLY` marker
+and 30-day certificates. First enrollment generates unique SSH host keys per board.
+Administrators manage their own authorized keys. The KEYS directory cannot replace
+TI-supplied firmware or a root of trust already fused into a device.
+
+For policy, filesystem or signing changes that leave compiled inputs unchanged,
+reuse OUT with a fresh build directory.
+
+```bash
+export BUILD_DIR="$HOME/core62l-images-02"
+export POLICY="$PWD/configs/security.toml"
+bash scripts/build-ab.sh images
+(cd "$BUILD_DIR/package/images" && sha256sum -c SHA256SUMS)
+```
+
+Use a new OUT for a changed TA public key, loader version, provisioning mode, kernel
+or layout. To switch the whole credential set, select new KEYS and OUT and run
+`check` before the full build. Stage the optional public release trust for review with
+`python3 -IB scripts/sdk-security.py export-release-trust --keys "$KEYS" --output "$HOME/core62l-public-01"`.
+Follow the existing [release procedure](RELEASING.md) for approval and signing.
+
+**Plan key transitions for deployed systems.** For RAUC, first ship an update signed
+by the current signer that trusts both certificate sets. Check new signatures and
+rollback before retiring old trust. Both slots share one loader. A regular update
+rejects a different FIT public key to protect fallback. A locked device requires
+the provisioned boot root. The shared loader is versioned independently. With the
+same boot key, an equal or older `LOADER_VERSION` skips loader replacement. Increment
+it for loader changes and test power-loss recovery separately.
+
+### Layout, first boot and Linux controls
+
+[layout.toml](layout/layout.toml) defines a loader, two 32 MiB boot and 384 MiB
+rootfs pairs, 32 MiB each for audit and persist, and the remaining space for
+userdata. The system initramfs sets up dm-verity and combines the signed policy,
+read-only system and writable user layer. A starts confirmed and B starts empty.
+Complete local enrollment on the serial console at 115200 8N1 and allow the board
+to restart. Root stays locked. NetworkManager uses DHCP on the primary port and
+`192.168.4.100/24` on the direct port. The following board checks are read-only.
+The SDK and Linux commands work independently of external management software.
+
+```bash
+sudo core62lctl status
+sudo core62lctl security
+sudo core62lctl audit
+sudo core62lctl efuse show
+nmcli device status
+mmcli -L
+bluetoothctl show
+```
+
+Check RTL8821CS SDIO Wi-Fi and UART Bluetooth, all three firmware files, and
+USB serial and PPP support for EC200M/S and EC200G. Test connectivity, pairing
+and cellular dialing on the actual hardware. Audit events go to the journal and
+`/audit/som.log`. The file rotates at 1 MiB with 16 files including the current log.
+Events cover boot, updates, trials, fallback, integrity failures and access.
+The audit collector omits sudo command arguments.
+
+For an authorized update test, `sudo core62lctl update /path/to/approved.raucb` writes
+to the device. Reboot separately after success. Inspect `rauc status`, version,
+running slot, health confirmation and audit events. A healthy active slot requires
+completed enrollment, working mounts and healthy dm-verity. After three unconfirmed
+trials, the next boot falls back to the previous available slot. This does not roll
+back shared loader files or user data.
+
+### Optional factory provisioning
+
+The default `[provision].enabled = false` leaves programming support out of U-Boot
+and starts with `EFUSE_REQ=0`. Provisioning requires separate authorization,
+a full factory-profile build, non-test credentials and an external `FACTORY_RECORD`.
+Use only reviewed TI data matching the boot signing key. The request travels with
+the firmware. After health confirmation, the system checks the active slot,
+device type and record digest before U-Boot performs its own checks. Locking is
+irreversible. There is no standalone programming step. Validate power, reset,
+device type and recovery on dedicated hardware first. Board boot, eMMC writes,
+power failure during OTA and factory locking remain unverified for this build.

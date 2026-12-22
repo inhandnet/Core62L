@@ -1,0 +1,62 @@
+#!/bin/sh
+# Audit each boot, exceptional conditions and the outcome of pending updates.
+set -u
+. /usr/lib/som-ota/lib.sh
+
+# Protection of the audit partition (security.md C6.2): root only, the logs
+# append-only (also those written by firmware without this protection).
+if grep -qs ' /audit ' /proc/mounts; then
+	chmod 0700 /audit
+	chattr +a "$AUDIT_LOG" "$AUDIT_LOG".* 2>/dev/null
+fi
+
+slot="$(cmdline_arg rauc.slot)"
+dev="$(cmdline_arg som.bootdev)"
+gpt="$(cmdline_arg som.gpt)"
+[ -z "$gpt" ] || audit_log gpt "action=$gpt" "medium=$dev"
+[ "$(cmdline_arg som.bootctl)" != fallback ] || audit_log bootctl-fallback "slot=$slot" "medium=$dev"
+audit_log boot "slot=$slot" "version=$(system_version)"
+[ ! -s /run/som/degraded ] || audit_log degraded "reason=\"$(head -n 1 /run/som/degraded)\""
+
+# dm-verity keeps the corruption flag (C) in its status; udev could not audit
+# reports made before /audit was mounted.
+for dm in rootfs:base; do
+	set -- $(dmsetup status "${dm%%:*}" 2>/dev/null)
+	if [ "${3:-}" = verity ] && [ "${4:-}" = C ] &&
+	   mkdir -p /run/som && mkdir "/run/som/verity-reported-${dm%%:*}" 2>/dev/null; then
+		audit_log verity-corruption "slot=$slot" "layer=${dm#*:}" type=early
+	fi
+done
+
+# Result of a lock attempt by U-Boot (security.md C2.2), recorded once; a
+# fallback boot leaves bootctl to bootctl-rebuild.
+if [ "$(cmdline_arg som.bootctl)" != fallback ]; then
+	result="$(env_get EFUSE_RESULT)"
+	if [ -n "$result" ]; then
+		audit_log efuse action=result "result=$result" "device=$(cmdline_arg som.device_type)"
+		printf 'EFUSE_RESULT=\n' | env_write
+	fi
+fi
+
+[ -s "$OTA_PENDING" ] || exit 0
+pslot="$(sed -n 's/^SLOT=//p' "$OTA_PENDING")"
+pver="$(sed -n 's/^VERSION=//p' "$OTA_PENDING")"
+if [ "$slot" = "$pslot" ]; then
+	[ "$(env_get "BOOT_${slot}_SUCCESSFUL")" = 1 ] ||
+		audit_log ota-trial "slot=$slot" "try=$(env_get "BOOT_${slot}_TRIES")" "version=$pver"
+elif [ "$(env_get "BOOT_${pslot}_BOOTABLE")" != 1 ]; then
+	audit_log ota-rollback "from=$pslot" "to=$slot" "version=$pver"
+	# a lock installed with the failed firmware goes with it
+	if [ "$(env_get EFUSE_REQ)" = 2 ] && printf 'EFUSE_REQ=0\n' | env_write; then
+		audit_log efuse action=cancel reason=rollback "slot=$pslot"
+	fi
+	rm -f "$OTA_PENDING"
+	sync /audit
+elif [ "$(env_get BOOT_ACTIVE)" = "$pslot" ]; then
+	# The pending slot is still the active trial slot, yet this boot came from
+	# the other one: U-Boot could not start it (reading it, or the FIT signature
+	# or hash check failed) and fell back within the same boot. It is tried
+	# again on the next boots until its count is used up, then reverted
+	# (ota-rollback above).
+	audit_log ota-trial-failed "slot=$pslot" "try=$(env_get "BOOT_${pslot}_TRIES")" "version=$pver"
+fi

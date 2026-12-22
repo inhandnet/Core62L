@@ -1,0 +1,13 @@
+[Unit]
+Description=rebuild unreadable bootctl after a read-only fallback boot
+ConditionKernelCommandLine=som.bootctl=fallback
+Requires=som-ota-config.service
+After=som-ota-config.service
+Before=som-mark-good.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/som-ota/bootctl-rebuild
+
+[Install]
+WantedBy=multi-user.target

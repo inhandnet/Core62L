@@ -1,0 +1,26 @@
+#!/bin/sh
+# Confirm the running slot after multi-user.target (framework 4.2/4.3).
+# A confirmed slot needs nothing: no RAUC call, no bootctl write. A pending OTA
+# for this slot (backend set-primary) is recorded as confirmed and cleared.
+# Then a lock request installed with this firmware (EFUSE_REQ=2, security.md
+# C2.2) is armed: efuse arm sets it to 1 and reboots once.
+set -eu
+. /usr/lib/som-ota/lib.sh
+
+[ -z "$(cmdline_arg som.bootctl)" ] || exit 0	# fallback: bootctl-rebuild handles it
+[ -f /var/lib/core62l-enroll/ready ] && [ ! -s /run/som/degraded ] &&
+	grep -qs ' /audit ' /proc/mounts && grep -qs ' /userdata ' /proc/mounts ||
+	{ audit_log ota-unhealthy reason=mount-or-enrollment; exit 1; }
+dmsetup status rootfs | grep -Eq '[[:space:]]verity[[:space:]]+V([[:space:]]|$)' ||
+	{ audit_log ota-unhealthy reason=verity; exit 1; }
+slot="$(cmdline_arg rauc.slot)"
+case "$slot" in A|B) ;; *) exit 1 ;; esac
+[ "$(env_get BOOT_ACTIVE)" = "$slot" ] && [ "$(env_get "BOOT_${slot}_BOOTABLE")" = 1 ] ||
+    { audit_log ota-unhealthy reason=inactive-slot "slot=$slot"; exit 1; }
+[ "$(env_get "BOOT_${slot}_SUCCESSFUL")" = 1 ] || rauc status mark-good
+if [ -s "$OTA_PENDING" ] && [ "$(sed -n 's/^SLOT=//p' "$OTA_PENDING")" = "$slot" ]; then
+	audit_log ota-confirm "slot=$slot" "version=$(system_version)"
+	rm -f "$OTA_PENDING"
+	sync /audit
+fi
+[ "$(env_get EFUSE_REQ)" != 2 ] || exec /usr/sbin/efuse arm

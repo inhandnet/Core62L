@@ -1,0 +1,8 @@
+# Cellular modems that ModemManager dials over PPP on an AT port (framework 5.3): their CDC
+# ECM network function is never used, so it is not bound at all - no enx* interface, no IPv6
+# autoconfiguration on it, nothing for NetworkManager or ModemManager to pick up. The serial
+# (option) interfaces stay. List a modem only once it is known to dial over PPP; modems that
+# dial through ECM, QMI or MBIM must stay out.
+#   2c7c:6002  Quectel EC200M-CN, EC200S-CN
+#   2c7c:0904  Quectel EC200G-CN
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTRS{idVendor}=="2c7c", ATTRS{idProduct}=="6002|0904", ATTR{bInterfaceClass}=="02|0a", ATTR{authorized}="0"

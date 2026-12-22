@@ -5,6 +5,27 @@
 
 #include "k3-am62l3-evm-binman.dtsi"
 
+#ifdef CONFIG_CORE62L_AB
+/ {
+	config {
+		load-environment = <0>;
+#ifdef CONFIG_CORE62L_PROVISION
+		som,vpp-gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+		som,pmic = <&pmic>;
+#endif
+	};
+};
+#endif
+
+#ifdef CONFIG_CORE62L_PROVISION
+&core62l_gpio0_pins_default {
+	pinctrl-single,pins = <
+		AM62LX_IOPAD(0x006c, PIN_INPUT_PULLUP, 7)
+		AM62LX_IOPAD(0x0044, PIN_INPUT_PULLDOWN, 7)
+	>;
+};
+#endif
+
 &scmi {
 	bootph-all;
 };

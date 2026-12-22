@@ -1,0 +1,12 @@
+[Unit]
+Description=boot-time audit records
+Requires=som-ota-config.service
+After=som-ota-config.service
+RequiresMountsFor=/audit
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/som-ota/audit-boot
+
+[Install]
+WantedBy=multi-user.target

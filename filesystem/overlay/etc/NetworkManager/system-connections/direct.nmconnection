@@ -1,0 +1,11 @@
+[connection]
+id=Core62L direct
+type=ethernet
+[match]
+interface-name=eth1;end1;
+[ipv4]
+method=manual
+address1=192.168.4.100/24
+never-default=true
+[ipv6]
+method=disabled

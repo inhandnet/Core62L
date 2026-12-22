@@ -1,0 +1,186 @@
+#!/bin/busybox sh
+# /init — Core62L SDFLASH. This installer runs only on a ROM SD boot.
+# It erases the eMMC user area, writes the image from the card and waits for
+# card removal before restarting. Checksums come from the signed initramfs.
+# Order: check the card and the image head, feed the watchdog, discard and
+# sanitize the eMMC (old data cannot be read back), write and verify everything
+# after the head, then write and verify the head (GPT, raw areas, loader).
+# Until the head is written the eMMC does not boot, so after a power loss at
+# any point the board comes back to this card. Output only: the console is
+# never read and no shell is started. A failure needs no power cycle either
+# (see fail()); the watchdog keeps being fed meanwhile. eMMC boot0/boot1
+# (factory data) and RPMB are not touched.
+
+/bin/busybox mkdir -p /proc /sys /dev /mnt /tmp /usr/bin /usr/sbin /sbin
+/bin/busybox --install -s
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev
+echo 0 > /proc/sys/kernel/sysrq	# a serial break must not trigger anything
+echo 4 > /proc/sys/kernel/printk	# console: kernel warnings and errors only
+exec < /dev/null
+set -o pipefail
+. /etc/sdflash.conf
+
+START=$(cut -d. -f1 /proc/uptime)
+say() { echo "SDFLASH [$(($(cut -d. -f1 /proc/uptime) - START))s]: $*" > /dev/console; }
+STAGE=check
+wait_card() {	# gone | back: wait until the SD card is out / in again, reminding every 30 s
+	local i=0
+	while if [ "$1" = gone ]; then [ -e /sys/block/mmcblk1 ]; else [ ! -e /sys/block/mmcblk1 ]; fi; do
+		i=$((i + 1))
+		[ $((i % 60)) -ne 0 ] || say "waiting for the SD card to be $([ "$1" = gone ] && echo removed || echo inserted)"
+		sleep 0.5
+	done
+}
+
+# No power cycle after a failure either (the supply may not be switchable by
+# hand). Restarting with the failing card still in would only repeat the
+# failure, if the ROM selects the same SD card again. Before the
+# erase (eMMC unchanged), restart once the card is taken out; after it (the
+# eMMC no longer boots), wait for the card to be taken out and a card to be
+# inserted again, then restart: the ROM boots that card and flashing starts over.
+# The SD host reports removal and insertion through its card-detect line; if
+# Linux never saw the card, the board stays halted until power is removed.
+fail() {
+	say "FAILED: $*"
+	umount /mnt 2>/dev/null
+	if [ ! -e /sys/block/mmcblk1 ]; then
+		say "no SD card detected; remove power and check the card"
+		while :; do sleep 3600; done
+	fi
+	case "$STAGE" in
+	check|done)
+		if [ "$STAGE" = check ]; then
+			say "the eMMC was not changed; remove the SD card to restart from the eMMC"
+		else
+			say "the eMMC is complete; remove the SD card to restart"
+		fi
+		wait_card gone
+		say "SD card removed; restarting from the eMMC"
+		;;
+	*)
+		say "the eMMC does not boot until flashing completes; remove this SD card and insert a good flasher card"
+		wait_card gone
+		say "SD card removed; insert a good flasher card to flash again"
+		wait_card back
+		sleep 2
+		say "SD card inserted; restarting to flash it"
+		;;
+	esac
+	reboot -f
+	while :; do sleep 3600; done
+}
+
+# The external watchdog resets the board unless it is fed: feed it until power
+# off, also after a failure. The core board always has it. Some watchdogs (the
+# K3 RTI on AM67-C) cannot change their timeout and busybox then warns about
+# WDIOC_SETTIMEOUT; that is harmless, so its stderr is dropped and the feeding
+# process itself is checked instead.
+[ -c /dev/watchdog0 ] || fail "no watchdog device"
+watchdog -F -t 5 /dev/watchdog0 2>/dev/null &
+WATCHDOG=$!
+sleep 1
+kill -0 "$WATCHDOG" 2>/dev/null || fail "cannot feed the watchdog"
+say "$VERSION: started; feeding the watchdog"
+
+# What the kernel sees of the MMC devices; printed when they do not show up
+# (kernel info messages are not on the console here).
+mmc_report() {
+	local d h
+	for d in "$EMMC" "$CARD"; do
+		[ -b "$d" ] || say "missing: $d"
+	done
+	say "block devices: $(ls /sys/block | tr '\n' ' ')"
+	for h in /sys/class/mmc_host/*; do
+		[ -e "$h" ] || continue
+		say "host ${h##*/}: $(basename "$(readlink -f "$h/device")"), cards: $(ls -d "$h"/mmc* 2>/dev/null | sed 's#.*/##' | tr '\n' ' ')"
+	done
+	mount -t debugfs -o ro debugfs /sys/kernel/debug 2>/dev/null
+	[ -r /sys/kernel/debug/devices_deferred ] &&
+		while read -r d; do say "deferred: $d"; done < /sys/kernel/debug/devices_deferred
+	dmesg | grep -i -E 'mmc|sdhci|regulator|vdd_|defer' | tail -n 30 |
+		while read -r d; do say "kernel: $d"; done
+}
+
+# mmc0 is the eMMC and mmc1 the SD card (devicetree aliases of the core board).
+# Wait past the deferred-probe timeout (10 s after late init) before giving up.
+grep -qw 'som.flasher=1' /proc/cmdline || fail "installer boot required"
+tr '\000' '\n' </proc/device-tree/compatible | grep -qx 'inhand,core62l-evm' ||
+	fail "unsupported board"
+EMMC=/dev/mmcblk0 CARD=/dev/mmcblk1p1
+i=0
+while [ ! -b "$EMMC" ] || [ ! -b "$CARD" ]; do
+	if [ "$i" -ge 300 ]; then
+		mmc_report
+		fail "eMMC or SD card not found"
+	fi
+	[ "$i" -eq 50 ] && say "waiting for the eMMC and the SD card"
+	i=$((i + 1))
+	sleep 0.1
+done
+[ "$(cat /sys/block/mmcblk0/device/type)" = MMC ] || fail "mmcblk0 is not the eMMC"
+[ "$(cat /sys/block/mmcblk1/device/type)" = SD ] || fail "mmcblk1 is not the SD card"
+EMMC_SIZE=$(($(cat /sys/block/mmcblk0/size) * 512))
+[ "$EMMC_SIZE" -gt "$IMAGE_SIZE" ] || fail "eMMC is smaller than the image"
+[ "$EMMC_SIZE" -ge 7000000000 ] && [ "$EMMC_SIZE" -le 8589934592 ] || fail "expected 8 GB eMMC"
+TOTAL_MIB=$((IMAGE_SIZE / 1048576))
+
+mount -t vfat -o ro "$CARD" /mnt || fail "cannot mount the SD card"
+[ -f "/mnt/$IMAGE" ] || fail "$IMAGE is missing on the SD card"
+say "checking $IMAGE"
+[ "$(sha256sum "/mnt/$IMAGE" | cut -d' ' -f1)" = "$IMAGE_XZ_SHA256" ] ||
+	fail "$IMAGE checksum mismatch (damaged or not this release)"
+# The head is kept in memory and written last. dd stops reading after it, so
+# unxz ends with SIGPIPE: no pipefail here, the checksum decides.
+(set +o pipefail; unxz -c "/mnt/$IMAGE" | dd of=/tmp/head bs=1M count="$HEAD_MIB" iflag=fullblock 2>/dev/null)
+[ "$(sha256sum /tmp/head | cut -d' ' -f1)" = "$HEAD_SHA256" ] || fail "cannot read the image head"
+
+STAGE=erase
+say "erasing the eMMC (discard and sanitize)"
+blkdiscard "$EMMC" || fail "discarding the eMMC"
+mmc sanitize "$EMMC" || fail "sanitizing the eMMC"
+
+STAGE=write
+say "writing $TOTAL_MIB MiB to the eMMC, the first $HEAD_MIB MiB last"
+unxz -c "/mnt/$IMAGE" | {
+	dd of=/dev/null bs=1M count="$HEAD_MIB" iflag=fullblock 2>/dev/null || exit 1
+	mib=$HEAD_MIB
+	while [ "$mib" -lt "$TOTAL_MIB" ]; do
+		n=$((TOTAL_MIB - mib))
+		[ "$n" -le 64 ] || n=64
+		dd of="$EMMC" bs=1M seek="$mib" count="$n" iflag=fullblock conv=fsync 2>/dev/null || exit 1
+		mib=$((mib + n))
+		say "written $mib / $TOTAL_MIB MiB"
+	done
+} || fail "writing the eMMC"
+# Data partitions and the backup GPT at the end must read as empty: the
+# initramfs formats only blank partitions, and erased flash may read as 0xff.
+for mib in $DATA_STARTS_MIB $((EMMC_SIZE / 1048576 - 1)); do
+	dd if=/dev/zero of="$EMMC" bs=1M seek="$mib" count=1 conv=fsync 2>/dev/null ||
+		fail "clearing the eMMC at $mib MiB"
+done
+say "verifying"
+blockdev --flushbufs "$EMMC" || fail "flushing the eMMC cache"
+[ "$(dd if="$EMMC" bs=1M skip="$HEAD_MIB" count=$((TOTAL_MIB - HEAD_MIB)) 2>/dev/null |
+	sha256sum | cut -d' ' -f1)" = "$BODY_SHA256" ] || fail "verification of the eMMC failed"
+
+say "writing the first $HEAD_MIB MiB (makes the eMMC bootable)"
+dd if=/tmp/head of="$EMMC" bs=1M conv=fsync 2>/dev/null || fail "writing the eMMC head"
+blockdev --flushbufs "$EMMC" || fail "flushing the eMMC cache"
+[ "$(dd if="$EMMC" bs=1M count="$HEAD_MIB" 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$HEAD_SHA256" ] ||
+	fail "verification of the eMMC head failed"
+umount /mnt	# read-only; nothing is open on the card from here on
+STAGE=done
+sync
+
+# Restart only once the card is out (power cycling is awkward where the supply
+# cannot be switched by hand). The SD host reports the removal through its
+# card-detect line and mmcblk1 then disappears; remind every 30 s.
+say "done: $VERSION written to the eMMC; remove the SD card to restart"
+wait_card gone
+say "SD card removed; restarting from the eMMC"
+reboot -f
+say "FAILED: restart failed; remove power"
+while :; do sleep 3600; done

@@ -1,0 +1,108 @@
+#!/usr/bin/python3
+"""Access events for the security audit (security.md C6.2): SSH and console
+logins and their failures, account locks (pam_faillock), sudo and su, picked
+from the journal and written as audit records with audit-log. Switched off by
+AUDIT_ACCESS="no" in the security layer's /etc/som/audit.conf (system
+events are always recorded). The journal cursor is kept in /audit, so a reboot
+neither loses nor repeats events; the first start begins at the end of the
+journal."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+AUDIT_LOG = "/usr/lib/som-ota/audit-log"
+CURSOR = "/audit/.access-cursor"
+CONF = "/run/som/layers/security/etc/som/audit.conf"
+IDENTIFIERS = ("sshd-session", "sshd", "sudo", "login", "su")
+
+
+def clean(value, limit=200):
+    """A value for key="value": printable, no quotes, bounded."""
+    value = re.sub(r"[\x00-\x1f\x7f\"]", "_", value.strip())
+    return value if len(value) <= limit else value[:limit] + "..."
+
+
+RULES = [
+    ("sshd", re.compile(r"^Accepted (\S+) for (\S+) from (\S+) port \d+"),
+     lambda m: ["login", "service=ssh", f"user={m[2]}", f"method={m[1]}", f"from={m[3]}"]),
+    ("sshd", re.compile(r"^Failed (\S+) for (invalid user )?(\S+) from (\S+) port \d+"),
+     lambda m: ["login-failed", "service=ssh", f"user={m[3]}", f"method={m[1]}", f"from={m[4]}"]
+     + (["invalid=yes"] if m[2] else [])),
+    ("any", re.compile(r"pam_faillock\((\S+?):\S+\): Consecutive login failures for user (\S+) account temporarily locked"),
+     lambda m: ["account-locked", f"user={m[2]}", f"service={m[1]}"]),
+    ("sudo", re.compile(r"^\s*(\S+) : (\d+) incorrect password attempts?\b.*?USER=(\S+) ;"),
+     lambda m: ["sudo-failed", f"user={m[1]}", f"as={m[3]}", f"attempts={m[2]}"]),
+    ("sudo", re.compile(r"^\s*(\S+) : (?:TTY=\S+ ; )?PWD=.* ; USER=(\S+) ; (?:.* ; )?COMMAND=(.*)$"),
+     lambda m: ["sudo", f"user={m[1]}", f"as={m[2]}", "command=redacted"]),
+    ("login", re.compile(r"^pam_unix\(login:session\): session opened for user (\S+?)\("),
+     lambda m: ["login", "service=console", f"user={m[1]}"]),
+    ("login", re.compile(r"^FAILED LOGIN \(?\d+\)? (?:FROM|on) '?(?:/dev/)?(\S+?)'? FOR '?(\S+?)'?, "),
+     lambda m: ["login-failed", "service=console", f"user={m[2]}", f"tty={m[1]}"]),
+    ("su", re.compile(r"^pam_unix\(su(?:-l)?:session\): session opened for user (\S+?)\(\S*\) by (\S+?)\("),
+     lambda m: ["su", f"user={m[2]}", f"to={m[1]}"]),
+    ("su", re.compile(r"^FAILED SU \(to (\S+)\) (\S+) on (\S+)"),
+     lambda m: ["su-failed", f"user={m[2]}", f"to={m[1]}", f"tty={m[3]}"]),
+]
+
+
+def event(identifier, message):
+    """Audit record arguments for a journal message, or None."""
+    family = "sshd" if identifier.startswith("sshd") else identifier
+    for fam, rx, build in RULES:
+        if fam in (family, "any"):
+            m = rx.search(message)
+            if m:
+                return build(m)
+    return None
+
+
+def enabled():
+    try:
+        with open(CONF) as f:
+            for line in f:
+                if re.match(r'^AUDIT_ACCESS="?no"?\s*$', line.strip()):
+                    return False
+    except OSError:
+        pass
+    return True
+
+
+def main():
+    if not enabled():
+        print("access audit switched off by the security layer (AUDIT_ACCESS=no)")
+        return 0
+    cmd = ["journalctl", "-f", "-q", "-o", "json", "--output-fields=SYSLOG_IDENTIFIER,MESSAGE"]
+    cmd += [f"--identifier={i}" for i in IDENTIFIERS]
+    try:
+        with open(CURSOR) as f:
+            cmd.append(f"--after-cursor={f.read().strip()}")
+    except OSError:
+        cmd += ["--lines=0"]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as journal:
+        for line in journal.stdout:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            msg = entry.get("MESSAGE")
+            if isinstance(msg, list):                 # non-UTF-8 messages come as byte arrays
+                msg = bytes(msg).decode("utf-8", "replace")
+            args = event(str(entry.get("SYSLOG_IDENTIFIER", "")), str(msg or ""))
+            if args:
+                subprocess.run([AUDIT_LOG, *args], check=False)
+            cursor = entry.get("__CURSOR")
+            if cursor and args:
+                try:
+                    with open(CURSOR + ".tmp", "w") as f:
+                        f.write(cursor)
+                    os.replace(CURSOR + ".tmp", CURSOR)
+                except OSError:
+                    pass
+    return 1                                          # journalctl ended: let systemd restart us
+
+
+if __name__ == "__main__":
+    sys.exit(main())

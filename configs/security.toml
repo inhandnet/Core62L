@@ -1,0 +1,16 @@
+# Core62L EVM. Policy is sealed in the signed initramfs. Secrets are external.
+[ota]
+rollback = "current" # none, current, minimum
+minimum = "V1.0.0"
+[audit]
+access = true
+[provision]
+# Requires a separately enabled loader and matching, approved factory data.
+enabled = false
+[ssh]
+password_login = true
+[account]
+min_length = 12
+min_classes = 3
+max_failures = 5
+unlock_seconds = 600

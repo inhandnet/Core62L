@@ -1,0 +1,34 @@
+#!/bin/sh
+# Write the loader files into the single loader FAT (framework 3.2.1/4.5), called
+# by the install hook of the loader image with the RAUC slot-hook environment.
+# Loader files only when pre-install decided "update". EFUSE.BIN only from a
+# lock bundle (security.md C2.2) that pre-install checked; it is written after
+# the loader files, checked again against the tiboot3.bin now in place, and
+# armed by the backend together with the slot switch. Otherwise EFUSE.BIN is
+# never touched.
+set -eu
+. /usr/lib/som-ota/lib.sh
+
+files=
+[ "$(cat /run/som/loader.decision 2>/dev/null)" != update ] ||
+	files="u-boot.img tispl.bin tiboot3.bin"	# renamed in this order
+efuse="$(cat /run/som/efuse.decision 2>/dev/null || :)"
+[ "$efuse" != import ] || files="$files EFUSE.BIN"
+if [ -z "$files" ]; then
+	echo "loader: unchanged"
+	exit 0
+fi
+
+work="$(mktemp -d /run/som/loader.XXXXXX)"
+trap 'umount "$work/mnt" 2>/dev/null || true; rm -rf --one-file-system "$work"' EXIT
+tar -C "$work" --no-same-owner -xf "$RAUC_IMAGE_NAME" $files	# don't keep the archive's owners
+loader_write "$work" $files
+echo "loader: wrote $files"
+[ "$efuse" = import ] || exit 0
+
+mkdir "$work/mnt"
+mount -t vfat -o ro "$RAUC_SLOT_DEVICE" "$work/mnt"
+key="$(efuse_check "$work/mnt/EFUSE.BIN" "$work/mnt/tiboot3.bin")"
+umount "$work/mnt"
+echo imported > /run/som/efuse.decision
+audit_log efuse action=import source=ota "key=$(printf '%.16s' "$key")"

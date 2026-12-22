@@ -1,0 +1,69 @@
+#!/bin/sh
+# RAUC custom bootloader backend (system.conf: bootloader=custom), framework 4.2.
+# Translates RAUC operations into one bootctl write each; never writes when the
+# requested state is already present.
+set -eu
+. /usr/lib/som-ota/lib.sh
+
+case "${1:-}:${2:-}" in
+	get-primary:|get-state:[AB]|set-state:[AB]|set-primary:[AB]) ;;
+	*) exit 2 ;;
+esac
+case "${1:-}" in
+get-primary)
+	env_get BOOT_ACTIVE
+	;;
+get-state)
+	[ "$(env_get "BOOT_$2_BOOTABLE")" = 1 ] && echo good || echo bad
+	;;
+set-state)
+	slot="$2"
+	case "$3" in
+	good)
+		if slot_confirmed "$slot" && [ "$(env_get "BOOT_${slot}_TRIES")" = 0 ]; then
+			exit 0
+		fi
+		printf 'BOOT_%s_SUCCESSFUL=1\nBOOT_%s_TRIES=0\n' "$slot" "$slot" | env_write
+		;;
+	bad)
+		# Invariant 3: the last bootable confirmed slot is never disabled.
+		if slot_confirmed "$slot" && ! slot_confirmed "$(other_slot "$slot")"; then
+			echo "refusing to mark $slot bad: it is the last confirmed slot" >&2
+			exit 1
+		fi
+		printf 'BOOT_%s_BOOTABLE=0\nBOOT_%s_SUCCESSFUL=0\nBOOT_%s_TRIES=0\n' \
+			"$slot" "$slot" "$slot" | env_write
+		audit_log slot-bad "slot=$slot"
+		;;
+	*)
+		exit 1
+		;;
+	esac
+	;;
+set-primary)
+	# EFUSE_REQ=2 belongs to the newest installation (security.md C2.2): set
+	# with the slot switch for a lock bundle (loader-install wrote EFUSE.BIN),
+	# cleared by any other one.
+	efuse= event=
+	if [ "$(cat /run/som/efuse.decision 2>/dev/null)" = imported ]; then
+		efuse='EFUSE_REQ=2\n' event="action=request source=ota state=pending"
+	elif [ "$(env_get EFUSE_REQ)" = 2 ]; then
+		efuse='EFUSE_REQ=0\n' event="action=cancel reason=new-installation"
+	fi
+	printf "BOOT_%s_BOOTABLE=1\nBOOT_%s_SUCCESSFUL=0\nBOOT_%s_TRIES=0\nBOOT_ACTIVE=%s\n$efuse" \
+		"$2" "$2" "$2" "$2" | env_write
+	rm -f /run/som/efuse.decision
+	[ -z "$event" ] || audit_log efuse $event "slot=$2"
+	# Pending until confirmed (mark-good) or reverted (audit-boot sees the rollback).
+	version="$(cat /run/som/ota.version 2>/dev/null || echo unknown)"
+	if grep -qs ' /audit ' /proc/mounts; then
+		{ printf 'SLOT=%s\nVERSION=%s\n' "$2" "$version" > "$OTA_PENDING.tmp" &&
+		  sync "$OTA_PENDING.tmp" && mv "$OTA_PENDING.tmp" "$OTA_PENDING"; } 2>/dev/null || true
+	fi
+	audit_log ota-activate "slot=$2" "version=$version"
+	;;
+*)
+	echo "unsupported: ${1:-}" >&2
+	exit 1
+	;;
+esac
