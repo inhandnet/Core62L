@@ -13,9 +13,9 @@ cores = {'AM62L31':1, 'AM62L32':2}[sys.argv[2]]
 cfg = dict(line.split('=',1) for line in (out/'.config').read_text().splitlines() if line.startswith('CONFIG_'))
 def opt(name):
     return cfg.get('CONFIG_'+name, 'n')
-for key in ('ARM64 OF_UPSTREAM SUPPORT_EMMC_BOOT SPL_SERIAL SPL_MMC SPL_FS_FAT MMC_SDHCI_AM654 BOARD_LATE_INIT OF_BOARD_SETUP OF_SYSTEM_SETUP WDT WDT_GPIO WATCHDOG WATCHDOG_AUTOSTART SPL_WDT SPL_WDT_GPIO SPL_WATCHDOG').split():
+for key in ('ARM64 NO_NET OF_UPSTREAM SUPPORT_EMMC_BOOT SPL_SERIAL SPL_MMC SPL_FS_FAT MMC_SDHCI_AM654 BOARD_LATE_INIT OF_BOARD_SETUP OF_SYSTEM_SETUP WDT WDT_GPIO WATCHDOG WATCHDOG_AUTOSTART SPL_WDT SPL_WDT_GPIO SPL_WATCHDOG').split():
     assert opt(key)=='y', key
-for key in ('CMD_FUSE CMD_FUSE_WRITEBUFF K3_FUSE CMD_DFU DFU DFU_MMC SPL_DFU CMD_USB_MASS_STORAGE NET_RANDOM_ETHADDR TI_AM65_CPSW_NUSS CADENCE_QSPI SPL_SPI_LOAD SPL_SPI_FLASH_SUPPORT').split():
+for key in ('NET NET_LWIP DM_ETH CMD_NET CMD_FUSE CMD_FUSE_WRITEBUFF K3_FUSE CMD_DFU DFU DFU_MMC SPL_DFU CMD_USB_MASS_STORAGE NET_RANDOM_ETHADDR TI_AM65_CPSW_NUSS CADENCE_QSPI SPL_SPI_LOAD SPL_SPI_FLASH_SUPPORT').split():
     assert opt(key)=='n', key
 for key in ('DEFAULT_DEVICE_TREE','OF_LIST','SPL_OF_LIST'):
     assert opt(key)=='"ti/k3-am62l3-evm"', key
@@ -79,8 +79,10 @@ for name,dt in [('u-boot','dts/dt.dtb'), ('spl/u-boot-spl','spl/dts/dt-spl.dtb')
     assert (out/(name+'.bin')).read_bytes()==(out/(name+'-nodtb.bin')).read_bytes()+file.read_bytes()
     payload = (out/(name+'.bin')).read_bytes()
     for marker in (b'serialnumber=', b'vendor-mac=', b'cannot restore the eMMC partition',
-                   b'module identity unavailable'):
+                   b'cannot read eMMC module records'):
         assert (marker in payload) == (not spl), (name, marker)
+    for marker in (b'module identity unavailable', b'Net:   ', b'No ethernet found'):
+        assert marker not in payload, (name, marker)
     for artifact in (dt,name,name+'.bin'):
         data=(out/artifact).read_bytes()
         report['files'][artifact]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}

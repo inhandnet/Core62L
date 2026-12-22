@@ -9,6 +9,12 @@ fit_label=$(python3 -IB scripts/sdk-security.py fit-name --keys "$KEYS")
 p=$PACKAGE
 root=${ROOT_IMAGE:-$OUT/root}
 tools="$OUT/uboot/tools"
+grep -Fxq CONFIG_NO_NET=y "$OUT/uboot/.config"
+if grep -Eq '^CONFIG_(NET|NET_LWIP|DM_ETH|CMD_NET)=y' "$OUT/uboot/.config" ||
+   LC_ALL=C grep -aEq 'module identity unavailable|Net:   |No ethernet found' "$p/loader/u-boot.img"; then
+    echo 'Unexpected U-Boot network initialization or generic identity warning' >&2
+    exit 1
+fi
 rauc=${RAUC:-rauc}
 w=$(mktemp -d)
 trap 'rm -rf -- "$w"' EXIT
