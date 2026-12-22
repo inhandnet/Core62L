@@ -57,16 +57,27 @@ REPOS
 : >"$root/etc/fstab"
 : >"$root/etc/machine-id"
 rm -f "$root"/etc/ssh/ssh_host_* "$root"/var/lib/systemd/random-seed "$root"/etc/apt/auth.conf
-for s in som-ota-config som-bootctl-rebuild som-audit-boot som-audit-access som-mark-good NetworkManager ModemManager bluetooth; do
+for s in som-ota-config som-bootctl-rebuild som-audit-boot som-audit-access som-mark-good som-exitrd som-docker-autostart NetworkManager ModemManager bluetooth; do
     test -f "$root/usr/lib/systemd/system/$s.service" || die "missing service $s"
     ln -sfn "/usr/lib/systemd/system/$s.service" "$root/etc/systemd/system/multi-user.target.wants/$s.service"
 done
-# Docker's socket pulls in the daemon and containerd on demand. The two
-# built-in kernel features need no early modprobe service.
-rm -f "$root"/etc/systemd/system/multi-user.target.wants/{docker,containerd}.service
-for feature in configfs efi_pstore; do
-    ln -sfn /dev/null "$root/etc/systemd/system/modprobe@$feature.service"
-done
+# Installed tools stay available, but these units do not run at boot: periodic
+# sampling and maintenance, waiting for a network, log forwarding without a
+# server, and a login on the display. Docker starts on demand.
+sctl() { systemctl --root="$root" "$@"; }
+sctl disable sysstat.service rsyslog.service e2scrub_reap.service e2scrub_all.timer \
+    apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer \
+    docker.service containerd.service getty@tty1.service
+sctl --global disable mpris-proxy.service
+# These kernel features are built in, absent or loaded on demand.
+sctl mask NetworkManager-wait-online.service \
+    modprobe@{configfs,efi_pstore,drm,fuse}.service
+rm -f "$root/etc/systemd/system/network-online.target.wants/NetworkManager-wait-online.service"
+# Every unit enabled or masked in the image has been reviewed. A changed base
+# archive or overlay must update the list together with the reason.
+(cd "$root/etc/systemd" && find system user -type l -printf '%p -> %l\n') | LC_ALL=C sort > "$WORK/units"
+diff -u filesystem/debian/enabled-units.list "$WORK/units" ||
+    die 'enabled units differ from filesystem/debian/enabled-units.list'
 for file in usr/lib/firmware/{rtw88/rtw8821c_fw.bin,rtl_bt/rtl8821cs_{fw,config}.bin} \
             usr/bin/{rauc,mmcli,nmcli,bluetoothctl,fw_printenv,python3,ssh-keygen} \
             usr/sbin/{sshd,pppd,dmsetup,core62lctl} usr/lib/aarch64-linux-gnu/security/{pam_faillock,pam_pwquality}.so; do

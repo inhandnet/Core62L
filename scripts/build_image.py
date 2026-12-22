@@ -337,6 +337,7 @@ def overlay(tree, meta, directory):
                     "etc/pam.d/common-password"}
     links = {"etc/systemd/system/default.target": "core62l-enroll.target"}
     required = {WATCHDOG, "etc/systemd/system/core62l-enroll.target", "etc/systemd/system/core62l-enroll.service",
+                "etc/systemd/system/core62l-handover.service",
                 "etc/systemd/system/core62l-grow.service", "usr/local/sbin/core62l-enroll",
                 "usr/lib/core62l/grow.py", "etc/ssh/sshd_config.d/00-core62l.conf",
                 "etc/systemd/network/10-core62l-primary.network",

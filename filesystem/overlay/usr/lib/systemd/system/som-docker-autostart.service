@@ -1,0 +1,14 @@
+[Unit]
+Description=start Docker after boot when containers exist
+# Docker is socket-activated, so a device that does not use it runs no dockerd.
+# Once containers exist, start dockerd after boot (off the boot path) so that
+# their restart policies (--restart always / unless-stopped) apply.
+ConditionDirectoryNotEmpty=/var/lib/docker/containers
+After=multi-user.target docker.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start --no-block docker.service
+
+[Install]
+WantedBy=multi-user.target

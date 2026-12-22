@@ -163,6 +163,13 @@ check_boot_mount .
         self.assertEqual(os.readlink(UNITS / "default.target"), "core62l-enroll.target")
         self.assertEqual(target_links()["etc/systemd/system/sshd-keygen.service"], "/dev/null")
         unit = (UNITS / "core62l-enroll.service").read_text()
+        # The normal system starts after setup exits, without a restart.
+        self.assertNotIn("reboot", SCRIPT.read_text())
+        self.assertIn("OnSuccess=core62l-handover.service", unit.splitlines())
+        self.assertNotIn("RemainAfterExit", unit)
+        handover = (UNITS / "core62l-handover.service").read_text().splitlines()
+        self.assertIn("ConditionPathExists=/var/lib/core62l-enroll/ready", handover)
+        self.assertIn("ExecStart=/usr/bin/systemctl --no-block start multi-user.target", handover)
         self.assertIn("TTYPath=/dev/ttyS0", unit)
         for key in ("Requires=", "After="):
             line, = [v for v in unit.splitlines() if v.startswith(key)]

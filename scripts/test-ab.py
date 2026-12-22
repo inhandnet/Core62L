@@ -110,8 +110,8 @@ class SigningProfiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             d=Path(folder)
             env={"PATH":"/usr/bin:/bin","BASE":str(R/"README.md"),"OUT":str(d/"obj"),
-                 "XDG_CACHE_HOME":str(d/"cache"),"VER":"V1.1.0"}
-            for change in ({},{"VER":"V1.1.0-dev2","FACTORY_RECORD":str(d/"missing")}):
+                 "XDG_CACHE_HOME":str(d/"cache"),"VER":"V1.0.0"}
+            for change in ({},{"VER":"V1.0.0-dev2","FACTORY_RECORD":str(d/"missing")}):
                 result=sp.run(["bash",R/"scripts/build-ab.sh"],env={**env,**change},
                               capture_output=True,text=True)
                 self.assertEqual(result.returncode,2)

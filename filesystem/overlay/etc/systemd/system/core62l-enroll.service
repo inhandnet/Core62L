@@ -10,6 +10,7 @@ After=local-fs.target systemd-random-seed.service systemd-tmpfiles-setup.service
 RequiresMountsFor=/etc /home /var/lib
 Conflicts=shutdown.target
 Before=shutdown.target
+OnSuccess=core62l-handover.service
 
 [Service]
 Type=exec

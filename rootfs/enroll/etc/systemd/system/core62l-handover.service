@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Started by core62l-enroll.service after it exits, so the login prompt never
+# competes with setup for the serial console. Units that depend on completed
+# setup check the same marker when they start.
+[Unit]
+Description=Continue to the normal system after local account setup
+ConditionPathExists=/var/lib/core62l-enroll/ready
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block start multi-user.target
