@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 u="$PWD/board-support/ti-u-boot-2026.01+git"
 o="${OUT:?}/uboot"
-loader=${LOADER_VERSION:-1.1.0}
+loader=${LOADER_VERSION:-1.1.1}
 [[ $loader =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 export GIT_CEILING_DIRECTORIES="$PWD/board-support" KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=local
 build=(make -C "$u" O="$o" ARCH=arm CROSS_COMPILE="${CROSS_COMPILE:?}" -j"${JOBS:-6}")

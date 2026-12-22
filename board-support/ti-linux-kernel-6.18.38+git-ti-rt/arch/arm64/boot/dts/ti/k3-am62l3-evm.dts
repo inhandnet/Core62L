@@ -568,6 +568,7 @@
 
 	touchscreen@38 {
 		compatible = "edt,edt-ft5406";
+		inhand,optional-touchscreen;
 		reg = <0x38>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&evm_ctp_pins_default>;

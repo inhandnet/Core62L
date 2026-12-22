@@ -103,6 +103,9 @@ def check(tree, soc, installer=False):
         return
     expect("/aliases", "rtc0", bus + "/i2c@20000000/rtc@51")
     expect(bus + "/i2c@20000000/rtc@51", "compatible", "nxp,pcf8563")
+    touch = bus + "/i2c@20010000/touchscreen@38"
+    expect(touch, "compatible", "edt,edt-ft5406")
+    expect(touch, "inhand,optional-touchscreen", [])
     cpsw = bus + "/ethernet@8000000"
     expect(cpsw, "status", "okay")
     expect(cpsw + "/mdio@f00", "status", "okay")

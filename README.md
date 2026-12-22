@@ -530,7 +530,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev3 JOBS=4
+export VER=V1.1.0-dev4 JOBS=4
 unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
@@ -632,8 +632,28 @@ it for loader changes and test power-loss recovery separately.
 rootfs pairs, 32 MiB each for audit and persist, and the remaining space for
 userdata. The system initramfs sets up dm-verity and combines the signed policy,
 read-only system and writable user layer. A starts confirmed and B starts empty.
-Complete local enrollment on the serial console at 115200 8N1 and allow the board
-to restart. Root stays locked. NetworkManager uses DHCP on the primary port and
+#### First local login
+
+Use UART0 at 115200 8N1. After an approved SD installation, wait for the
+installer to report `done`, remove the card and boot from eMMC. On a fresh
+image without an account configuration file, enter `debian` at `login:`.
+Set and confirm a new password with at least 12 characters from three classes.
+There is no shared password. The first login prompt is a local setup program.
+A blank password, Ctrl+C or Ctrl+D returns to the prompt. SSH and regular
+sessions stay gated until setup completes. The board then restarts for normal
+login. Root stays locked.
+
+For boot timing, record power-on and the first interactive serial prompt with
+the same external clock. Measure setup and subsequent cold starts separately.
+The 20-second target needs board verification. Kernel timestamps omit the ROM
+and bootloader. The console keeps kernel messages and service status lines.
+PID 1 logs at notice level, so its informational messages are absent from the
+journal too. Serial login can start while network and optional devices initialize.
+An unconnected touch panel can miss both initial ID reads without a probe
+failure. A connected panel still needs an input test. The signed upstream
+regulatory database must load without a cfg80211 signature warning.
+
+NetworkManager uses DHCP on the primary port and
 `192.168.4.100/24` on the direct port. The following board checks are read-only.
 The SDK and Linux commands work independently of external management software.
 

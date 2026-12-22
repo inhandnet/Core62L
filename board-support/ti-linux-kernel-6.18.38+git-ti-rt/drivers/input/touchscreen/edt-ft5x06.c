@@ -925,6 +925,28 @@ static void edt_ft5x06_ts_teardown_debugfs(struct edt_ft5x06_ts_data *tsdata)
 
 #endif /* CONFIG_DEBUGFS */
 
+/* Only the initial ID read can indicate an unpopulated panel connector.
+ * Once a device has responded, keep all subsequent transfer errors visible.
+ */
+static int edt_ft5x06_read_id(struct device *dev, struct regmap *map, u8 *buf)
+{
+	int err;
+
+	err = regmap_bulk_read(map, 0xBB, buf, EDT_NAME_LEN - 1);
+	if ((err != -ENXIO && err != -EREMOTEIO) ||
+	    !device_property_read_bool(dev, "inhand,optional-touchscreen"))
+		return err;
+
+	msleep(20);
+	err = regmap_bulk_read(map, 0xBB, buf, EDT_NAME_LEN - 1);
+	if (err == -ENXIO || err == -EREMOTEIO) {
+		dev_dbg(dev, "optional touchscreen did not respond\n");
+		return -ENODEV;
+	}
+
+	return err;
+}
+
 static int edt_ft5x06_ts_identify(struct i2c_client *client,
 				  struct edt_ft5x06_ts_data *tsdata)
 {
@@ -942,7 +964,7 @@ static int edt_ft5x06_ts_identify(struct i2c_client *client,
 	 * to have garbage in there
 	 */
 	memset(rdbuf, 0, sizeof(rdbuf));
-	error = regmap_bulk_read(tsdata->regmap, 0xBB, rdbuf, EDT_NAME_LEN - 1);
+	error = edt_ft5x06_read_id(&client->dev, tsdata->regmap, rdbuf);
 	if (error)
 		return error;
 
@@ -1352,6 +1374,8 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 	i2c_set_clientdata(client, tsdata);
 
 	error = edt_ft5x06_ts_identify(client, tsdata);
+	if (error == -ENODEV)
+		return error;
 	if (error) {
 		dev_err(&client->dev, "touchscreen probe failed\n");
 		return error;

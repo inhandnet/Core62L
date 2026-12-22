@@ -52,6 +52,10 @@ properties:
   interrupts:
     maxItems: 1
 
+  inhand,optional-touchscreen:
+    type: boolean
+    description: The carrier can operate with the touch panel disconnected.
+
   reset-gpios:
     maxItems: 1
 

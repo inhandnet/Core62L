@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Invoked as a oneshot on the local serial console. Do not trace secrets.
+# Invoked on the local serial console. Do not trace secrets.
 
 fail() {
     printf 'Enrollment stopped: %s\n' "$1" >&2
@@ -51,19 +51,75 @@ check_key() {
     ssh-keygen -lf - <<< "$public_key" >/dev/null 2>&1
 }
 
+# The account is created locked. This prompt offers no shell or SSH access.
+# A valid preconfigured password can still complete unattended setup.
+read_interruptible() {
+    # An empty trap alone would resume the blocked Bash read.
+    trap 'return 130' INT
+    IFS= read -r "$@"
+}
+
+read_field() {
+    local rc=0
+    read_interruptible "$@" || rc=$?
+    trap ':' INT
+    return "$rc"
+}
+
+first_login() {
+    local name
+    while :; do
+        printf '\nCore62L first login. Enter %s to set the initial password.\n' "$user"
+        if ! read_field -p 'login: ' name; then
+            printf '\n'
+            sleep 1
+            continue
+        fi
+        [[ $name == "$user" ]] && return 0
+        [[ -z $name ]] || printf 'Use the initial account shown above.\n'
+    done
+}
+
 set_password() {
-    local confirm
-    until [[ -n $password ]] && printf '%s:%s\n' "$user" "$password" | chpasswd; do
+    local confirm interactive=0
+    if [[ -t 0 ]]; then
+        interactive=1
+        trap ':' INT
+    fi
+    while :; do
+        if [[ -n $password ]]; then
+            if printf '%s:%s\n' "$user" "$password" | chpasswd; then
+                break
+            fi
+            printf 'Password rejected. Follow the password policy and try again.\n'
+        fi
+        password= confirm=
+        if ((interactive)); then first_login; fi
         printf 'Set a password for %s (12+ characters, at least three character classes).\n' "$user"
-        IFS= read -rs -p 'New password: ' password || return 1
+        if ! read_field -s -p 'New password: ' password; then
+            password=
+            ((interactive)) || return 1
+            printf '\nSetup cancelled. Account remains locked.\n'
+            continue
+        fi
         printf '\n'
-        IFS= read -rs -p 'Confirm password: ' confirm || return 1
+        if [[ -z $password ]]; then
+            printf 'Password required before login. Account remains locked.\n'
+            continue
+        fi
+        if ! read_field -s -p 'Confirm password: ' confirm; then
+            password=
+            ((interactive)) || return 1
+            printf '\nSetup cancelled. Account remains locked.\n'
+            continue
+        fi
         printf '\n'
         if [[ $password != "$confirm" ]]; then
             printf 'Passwords differ.\n'
             password=
         fi
     done
+    trap - INT
     unset password confirm
 }
 

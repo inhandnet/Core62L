@@ -19,6 +19,18 @@ root="$WORK/root"
 mkdir "$root"
 tar --zstd -C "$root" --numeric-owner --xattrs --xattrs-include='*' -xpf "$TAR"
 [[ -L "$root/lib" && -d "$root/usr/lib" && ! -L "$root/usr/lib" ]] || die "invalid Debian tree"
+# Debian ships both Debian-signed and upstream-signed wireless databases.
+# The kernel trusts the upstream signers. Select the database and its signature together.
+update-alternatives --root "$root" --set regulatory.db /lib/firmware/regulatory.db-upstream
+for file in regulatory.db regulatory.db.p7s; do
+    [[ $(readlink "$root/usr/lib/firmware/$file") == "/etc/alternatives/$file" &&
+       $(readlink "$root/etc/alternatives/$file") == "/lib/firmware/$file-upstream" &&
+       -s "$root/usr/lib/firmware/$file-upstream" ]] || die "incorrect regulatory database link: $file"
+done
+# Do not inherit the base archive builder's hostname.
+printf 'core62l\n' > "$root/etc/hostname"
+sed -i -E '/^127\.0\.1\.1[[:space:]]/d' "$root/etc/hosts"
+printf '\n127.0.1.1\tcore62l\n' >> "$root/etc/hosts"
 # Root must be locked and first enrollment must create the only interactive user.
 awk -F: '$1=="root" && $2~/^[!*]/ {ok=1} END {exit !ok}' "$root/etc/shadow" || die 'root is not locked'
 awk -F: '$3>=1000 && $3<60000 {exit 1}' "$root/etc/passwd" || die 'unexpected base account'
@@ -49,7 +61,12 @@ for s in som-ota-config som-bootctl-rebuild som-audit-boot som-audit-access som-
     test -f "$root/usr/lib/systemd/system/$s.service" || die "missing service $s"
     ln -sfn "/usr/lib/systemd/system/$s.service" "$root/etc/systemd/system/multi-user.target.wants/$s.service"
 done
-rm -f "$root/etc/systemd/system/multi-user.target.wants/docker.service"
+# Docker's socket pulls in the daemon and containerd on demand. The two
+# built-in kernel features need no early modprobe service.
+rm -f "$root"/etc/systemd/system/multi-user.target.wants/{docker,containerd}.service
+for feature in configfs efi_pstore; do
+    ln -sfn /dev/null "$root/etc/systemd/system/modprobe@$feature.service"
+done
 for file in usr/lib/firmware/{rtw88/rtw8821c_fw.bin,rtl_bt/rtl8821cs_{fw,config}.bin} \
             usr/bin/{rauc,mmcli,nmcli,bluetoothctl,fw_printenv,python3,ssh-keygen} \
             usr/sbin/{sshd,pppd,dmsetup,core62lctl} usr/lib/aarch64-linux-gnu/security/{pam_faillock,pam_pwquality}.so; do
