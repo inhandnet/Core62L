@@ -448,7 +448,7 @@ Docker 在首次使用时启动。已有容器时，会在开机后自动启动�
 | 消息 | 含义与处理 |
 | --- | --- |
 | `low voltage detected, date/time is not reliable until set` | RTC 曾经断电或从未校时。联网并等待时间同步。如果断电重启后再次出现，请检查 RTC 备用供电。 |
-| `Use random MAC address` | 板上没有出厂身份记录，因此使用随机网口地址。 |
+| `Use random MAC address` | 板上没有出厂身份记录。第一网口使用芯片内置地址，第二网口每次启动使用随机地址。 |
 | `Fixed dependency cycle(s)` | 提示信息，表示内核已处理显示设备之间的引用。 |
 
 用 `date -u` 和 `chronyc tracking` 检查时间。
