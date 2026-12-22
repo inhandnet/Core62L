@@ -515,20 +515,23 @@ Package repositories change over time. Review accounts, permissions, firmware,
 dependencies and redistribution rights before updating the local digest pin and BASE.
 Investigate any unexplained checksum mismatch.
 
-Run from the repository root. For an existing credential directory, skip `init-test`.
-Keep `KEYS` outside the checkout and output tree. Use paths without whitespace.
-Create the parent directory of OUT first.
+Run from the repository root. With `KEYS` unset, numbered `Vx.y.z-devN` builds use
+the public TI `custMpk` development key and certificate for the boot chain, system
+and installer FITs, and RAUC. Section 3 describes the pinned upstream inputs
+and `CORE62L_FIXTURE_CACHE` for offline builds. The development profile lives in
+`${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`. OP-TEE uses a separate TA key.
+**The TI private key is public. It cannot authenticate the publisher. Use only on
+isolated development hardware. Never use it for production, release or eFuses.**
+Create the parent directory of OUT first and use paths without whitespace.
 
 ```bash
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-"
 export BASE="$HOME/core62l-inputs/base.tar.zst"
-export KEYS="$HOME/core62l-keys/dev-01"
+unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev1 JOBS=4
+export VER=V1.1.0-dev2 JOBS=4
 unset BUILD_DIR FACTORY_RECORD POLICY
-python3 -IB scripts/sdk-security.py init-test --keys "$KEYS"
-python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
 ```
@@ -536,7 +539,7 @@ bash scripts/build-ab.sh
 | File pattern | Purpose and checks |
 | --- | --- |
 | `*BURN-*.img` | Initial eMMC user-area image with loader, redundant environment, A-slot FIT and EROFS with its hash tree. The initial GPT names only the loader. U-Boot expands it at first boot. |
-| `*SDFLASH-*.img.xz` | SD installer. Only a ROM SD boot with a signed installer can start it. Its dedicated initramfs checks the carrier, media, capacity and compressed payload, verifies readback and writes the disk head last. |
+| `*SDFLASH-*.img.xz` | SD installer. This U-Boot starts it on ROM SD boot only. Older loaders may automatically launch trusted installers even on eMMC boot. Its dedicated initramfs checks the carrier, media, capacity and compressed payload, verifies readback and writes the disk head last. |
 | `Core62L-*.raucb` | RAUC verity bundle for a matching A/B installation. Updates the inactive system slot and evaluates the shared loader separately. |
 
 `SHA256SUMS` detects transfer errors. The full workflow also checks the initial GPT,
@@ -556,6 +559,14 @@ checks. Use `current` to refuse older firmware, `minimum` for an explicit floor 
 and public-key access before disabling SSH passwords. The signed system initramfs
 carries both policy and RAUC trust.
 
+For custom builds, set `KEYS` explicitly to an external directory containing the separate
+credentials below. Run `python3 -IB scripts/sdk-security.py check --keys "$KEYS"`.
+An invalid or missing explicit directory stops the build. Keep public TI keys out of
+custom trust stores. Use `init-test` for independent 30-day key rotation fixtures.
+To prepare a separate TI profile, use `python3 -IB scripts/sdk-security.py init-dev --keys "$KEYS"`.
+Add `--ta-public FILE` to keep the TA public key used by an existing BL32. This profile
+uses `fit/custMpk.key` and `fit/custMpk.crt` and has `TI-DEVELOPMENT` and `TEST-ONLY` markers.
+
 | Relative to KEYS | Purpose and requirements |
 | --- | --- |
 | `boot/custMpk.key`, `boot/custMpk.crt` | TI boot chain and SPL. RSA-4096, exponent 65537, matching PEM private key and X.509 certificate. |
@@ -566,8 +577,7 @@ carries both policy and RAUC trust.
 
 Use distinct keys, mode 0700 on the credential directory and 0600 or 0400 on signing
 keys. Local signing must work non-interactively. Never upload the key directory,
-factory records or the full output tree. Test directories have a `TEST-ONLY` marker
-and 30-day certificates. First enrollment generates unique SSH host keys per board.
+factory records or the full output tree. First enrollment generates unique SSH host keys per board.
 Administrators manage their own authorized keys. The KEYS directory cannot replace
 TI-supplied firmware or a root of trust already fused into a device.
 

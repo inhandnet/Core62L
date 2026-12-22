@@ -87,7 +87,7 @@ def empty_cpio(path):
     path.write_bytes(archive + bytes((-len(archive)) % 512))
 
 
-def fit_description(boards, version, default="conf-evm"):
+def fit_description(boards, version, label, default="conf-evm"):
     dt_nodes = []
     configs = []
     for board in boards:
@@ -105,7 +105,7 @@ def fit_description(boards, version, default="conf-evm"):
             kernel = "kernel"; fdt = "fdt-{board}"; ramdisk = "ramdisk";
             signature {{
                 algo = "sha512,rsa4096";
-                key-name-hint = "core62l";
+                key-name-hint = "{label}";
                 sign-images = "kernel", "fdt", "ramdisk";
             }};
         }};''')
@@ -163,7 +163,7 @@ def build_fit(args):
         else:
             print("Creating test FIT with empty initramfs; rootfs boot is not implemented by this archive.")
             empty_cpio(work / "initramfs.cpio")
-        (work / "kernel.its").write_text(fit_description(boards, args.version))
+        (work / "kernel.its").write_text(fit_description(boards, args.version, args.key_name))
         shutil.copyfile(control_dtb, work / "u-boot.dtb")
         run(args.mkimage.resolve(), "-r", "-f", "kernel.its", "-k", args.keys.resolve(),
             "-K", "u-boot.dtb", "fitImage", cwd=work)
@@ -313,7 +313,7 @@ def build_sdflash(args):
         run("lz4", "-z", "-BI", "-9", "-f", kernel, work / "Image.lz4")
         shutil.copyfile(core_dtb, work / "core.dtb")
         (work / "flasher.its").write_text(
-            fit_description({"core": core_dtb}, f"SDFLASH {args.version}", "conf-core"))
+            fit_description({"core": core_dtb}, f"SDFLASH {args.version}", args.key_name, "conf-core"))
         run(args.mkimage.resolve(), "-r", "-f", "flasher.its", "-k", args.keys.resolve(),
             "flasher.itb", cwd=work)
         files = [regular_input(args.loader_dir / name, 2_000_000) for name in ("tiboot3.bin", "tispl.bin")]
@@ -369,6 +369,8 @@ def main():
     sdflash.add_argument("--version", required=True)
     sdflash.add_argument("--output", type=Path, required=True)
     sdflash.set_defaults(function=build_sdflash)
+    for command in (fit, sdflash):
+        command.add_argument("--key-name", choices=("custMpk", "core62l"), required=True)
     args = parser.parse_args()
     try:
         args.function(args)
