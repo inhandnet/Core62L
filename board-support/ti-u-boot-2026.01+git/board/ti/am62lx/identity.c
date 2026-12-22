@@ -172,15 +172,25 @@ static int update_tree(void *fdt)
 
 int core62l_fixup_identity(void *fdt)
 {
+	static const char core_only[] = "inhand,core62l\0ti,am62l3";
+	const char *compat;
 	void *copy;
 	size_t size;
-	int ret;
+	int len, ret;
 
 	if (!identity.serial[0])
 		return 0;
 	ret = fdt_check_header(fdt);
 	if (ret)
 		return ret;
+
+	/* The signed core-only SDFLASH tree deliberately has no Ethernet.
+	 * A carrier tree still requires both port aliases.
+	 */
+	compat = fdt_getprop(fdt, 0, "compatible", &len);
+	if (compat && len == (int)sizeof(core_only) &&
+	    !memcmp(compat, core_only, sizeof(core_only)))
+		return 0;
 
 	/* Commit all three fields together, even on a retry after a failed boot. */
 	size = fdt_totalsize(fdt);

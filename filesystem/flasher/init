@@ -1,5 +1,5 @@
 #!/bin/busybox sh
-# /init — Core62L SDFLASH. This installer runs only on a ROM SD boot.
+# /init — Core62L SDFLASH. Older eMMC loaders may also boot this installer.
 # It erases the eMMC user area, writes the image from the card and waits for
 # card removal before restarting. Checksums come from the signed initramfs.
 # Order: check the card and the image head, feed the watchdog, discard and
@@ -104,11 +104,12 @@ mmc_report() {
 		while read -r d; do say "kernel: $d"; done
 }
 
-# mmc0 is the eMMC and mmc1 the SD card (devicetree aliases of the core board).
-# Wait past the deferred-probe timeout (10 s after late init) before giving up.
-grep -qw 'som.flasher=1' /proc/cmdline || fail "installer boot required"
-tr '\000' '\n' </proc/device-tree/compatible | grep -qx 'inhand,core62l-evm' ||
+# The installer FIT must contain the signed core-only tree and boot policy.
+sh /etc/check-boot "$LEGACY_MARKER_SHA256" </proc/cmdline || fail "installer boot required"
+[ "$(tr '\000' ' ' </proc/device-tree/compatible)" = "inhand,core62l ti,am62l3 " ] ||
 	fail "unsupported board"
+
+# Wait past the deferred-probe timeout before giving up.
 EMMC=/dev/mmcblk0 CARD=/dev/mmcblk1p1
 i=0
 while [ ! -b "$EMMC" ] || [ ! -b "$CARD" ]; do

@@ -13,7 +13,7 @@ def require(actual, expected, field):
         raise ValueError(f"{field}: expected {expected!r}, got {actual!r}")
 
 
-def check(tree, soc):
+def check(tree, soc, installer=False):
     def read(*args):
         result = subprocess.run(["fdtget", *args], text=True, capture_output=True)
         if result.returncode:
@@ -41,8 +41,19 @@ def check(tree, soc):
     memory = [n for n in read("-l", tree, "/").split() if n.startswith("memory@") or n == "memory"]
     require(memory, ["memory@80000000"], "RAM nodes")
     enabled("/memory@80000000")
-    expect("/", "model", "InHand Core62L on Core62L-EVM")
-    expect("/", "compatible", "inhand,core62l-evm inhand,core62l ti,am62l3")
+    if installer:
+        expect("/", "model", "InHand Core62L (core only)")
+        expect("/", "compatible", "inhand,core62l ti,am62l3")
+        require(sorted(read("-p", tree, "/aliases").split()), ["mmc0", "mmc1", "serial0"], "installer aliases")
+    else:
+        expect("/", "model", "InHand Core62L on Core62L-EVM")
+        expect("/", "compatible", "inhand,core62l-evm inhand,core62l ti,am62l3")
+    # RT disables CPU_IDLE, so no PSCI parent provider exists for the SCMI map.
+    pds = "/firmware/scmi/protocol@11"
+    enabled(pds)
+    expect(pds, "#power-domain-cells", [1])
+    require("power-domain-map" in read("-p", tree, pds).split(), False, "SCMI power-domain-map")
+    expect("/timer-cl0-cpu0", "arm,no-tick-in-suspend", [])
     # The dual-core build exercises a template only. Its RAM size is a test input.
     expect("/memory@80000000", "device_type", "memory")
     expect("/memory@80000000", "reg", [0, 0x80000000, 0, 0x40000000])
@@ -62,7 +73,10 @@ def check(tree, soc):
     uart = bus + "/serial@2800000"
     alias("serial0", uart)
     expect("/chosen", "stdout-path", uart)
-    for i, (address, width) in enumerate([("fa10000", 8), ("fa00000", 4), ("fa20000", 4)]):
+    hosts = [("fa10000", 8), ("fa00000", 4)]
+    if not installer:
+        hosts.append(("fa20000", 4))
+    for i, (address, width) in enumerate(hosts):
         mmc = f"{bus}/mmc@{address}"
         alias(f"mmc{i}", mmc)
         expect(mmc, "bus-width", [width])
@@ -80,6 +94,15 @@ def check(tree, soc):
     expect(pmic_bus, "status", "okay")
     enabled(pmic_bus + "/pmic@30")
     expect(pmic_bus + "/pmic@30", "compatible", "ti,tps65214")
+    expect(bus + "/watchdog@e000000", "status", "disabled")
+    for name in ("dwc3-usb@f900000", "dwc3-usb@f910000", "mmc@fa20000", "dss@30200000",
+                 "dsi@30500000", "ethernet@8000000", "i2c@20000000"):
+        expect(f"{bus}/{name}", "status", "disabled" if installer else "okay")
+    if installer:
+        print(f"PASS: Core62L {soc} SDFLASH, core only, UART, SD, eMMC, watchdog and PMIC")
+        return
+    expect("/aliases", "rtc0", bus + "/i2c@20000000/rtc@51")
+    expect(bus + "/i2c@20000000/rtc@51", "compatible", "nxp,pcf8563")
     cpsw = bus + "/ethernet@8000000"
     expect(cpsw, "status", "okay")
     expect(cpsw + "/mdio@f00", "status", "okay")
@@ -100,9 +123,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dtb", type=Path)
     parser.add_argument("soc", choices=("AM62L31", "AM62L32"))
+    parser.add_argument("--installer", action="store_true", help="check the core-only SDFLASH DTB")
     args = parser.parse_args()
     try:
-        check(str(args.dtb.resolve(strict=True)), args.soc)
+        check(str(args.dtb.resolve(strict=True)), args.soc, args.installer)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         sys.exit(1)

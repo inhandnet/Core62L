@@ -62,7 +62,7 @@ slot_confirmed() {
 
 # Where the clock of an audit record came from (security.md C6.2): ntp when
 # the kernel time is synchronized (STA_UNSYNC clear; chrony clears it), rtc when
-# this boot took the time from a valid RTC (marker of rtc-hctosys), unset
+# this boot took the time from a valid RTC (kernel hctosys confirmed at boot), unset
 # otherwise (the clock started at the firmware build time).
 audit_clock() {
 	local status

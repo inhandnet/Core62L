@@ -279,12 +279,22 @@ def mbr_fat32(start, sectors):
     return bytes(mbr)
 
 
+def legacy_marker_digest(prefix):
+    """Bind a migration card to one extra loader flag without shipping its name."""
+    if prefix is None:
+        return ""
+    if prefix == "som" or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", prefix):
+        raise ValueError("invalid alternative flasher prefix")
+    return hashlib.sha256(f"{prefix}.flasher=1".encode("ascii")).hexdigest()
+
+
 def build_sdflash(args):
     """SDFLASH card: MBR + one FAT32 partition with the loader, flasher.itb and the
     xz-compressed BURN image. flasher.itb (conf-core: kernel, core-only DTB, flasher
     initramfs carrying the expected checksums) is signed with the kernel FIT key; its
     public key is already in U-Boot, so the loader is not repacked."""
     layout = partition_layout()
+    marker = legacy_marker_digest(args.legacy_flasher_prefix)
     burn = regular_input(args.burn)
     length = burn.stat().st_size
     if length % MIB:
@@ -305,6 +315,7 @@ def build_sdflash(args):
             run("xz", "-T4", "-6", "-c", burn, stdout=stream)
         conf = work / "sdflash.conf"
         conf.write_text(f'VERSION={args.version}\nIMAGE={image.name}\n'
+                        f'LEGACY_MARKER_SHA256={marker}\n'
                         f'IMAGE_XZ_SHA256={sha256(image)}\nIMAGE_SIZE={length}\n'
                         f'HEAD_MIB={head // MIB}\nHEAD_SHA256={sha256(burn, 0, head)}\n'
                         f'BODY_SHA256={sha256(burn, head)}\nDATA_STARTS_MIB="{data_starts}"\n')
@@ -362,6 +373,7 @@ def main():
     sdflash.add_argument("--loader-dir", type=Path, required=True)
     sdflash.add_argument("--burn", type=Path, required=True)
     sdflash.add_argument("--kernel", type=Path, required=True)
+    sdflash.add_argument("--legacy-flasher-prefix", help="also accept this legacy loader's exact .flasher=1 flag")
     sdflash.add_argument("--core-dtb", type=Path, required=True)
     sdflash.add_argument("--base-tar", type=Path, required=True, help="rootfs base package (busybox-static)")
     sdflash.add_argument("--keys", type=Path, required=True)

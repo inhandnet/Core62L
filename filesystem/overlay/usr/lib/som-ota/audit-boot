@@ -3,6 +3,22 @@
 set -u
 . /usr/lib/som-ota/lib.sh
 
+# The built-in RTC driver already attempts hctosys. Never step the clock
+# here or claim an unset, low-voltage or stale RTC as an audit time source.
+record_rtc_source() {
+	local rtc secs build minimum
+	rtc=/sys/class/rtc/rtc0
+	[ "$(cat "$rtc/hctosys" 2>/dev/null)" = 1 ] || return 0
+	secs=$(cat "$rtc/since_epoch" 2>/dev/null) || return 0
+	case "$secs" in ""|*[!0-9]*) return 0 ;; esac
+	build=$(sed -n 's/^SOM_BUILD_TIME=//p' /run/som/lower/etc/som-release)
+	[ -n "$build" ] || return 0
+	minimum=$(date -u -d "$build" +%s 2>/dev/null) || return 0
+	[ "$secs" -ge "$minimum" ] || return 0
+	: > /run/som/clock-rtc
+}
+record_rtc_source
+
 # Protection of the audit partition (security.md C6.2): root only, the logs
 # append-only (also those written by firmware without this protection).
 if grep -qs ' /audit ' /proc/mounts; then

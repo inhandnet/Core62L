@@ -482,8 +482,8 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export BASE="$HOME/core62l-inputs/base.tar.zst"
 unset KEYS
 export OUT="$HOME/core62l-build-01"
-export VER=V1.1.0-dev2 JOBS=4
-unset BUILD_DIR FACTORY_RECORD POLICY
+export VER=V1.1.0-dev3 JOBS=4
+unset BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
 ```
@@ -491,13 +491,31 @@ bash scripts/build-ab.sh
 | 文件名中的标识 | 用途与检查点 |
 | --- | --- |
 | `BURN-*.img` | eMMC 用户区初始镜像，包含启动器、双份环境、A 槽 FIT 与带哈希树的 EROFS。初始 GPT 只有 loader，首次启动时由 U-Boot 展开。 |
-| `SDFLASH-*.img.xz` | SD 安装盘。本版 U-Boot 仅在 ROM 从 SD 启动时运行安装器。旧版 U-Boot 可能从 eMMC 启动时也会自动运行可信的 SD 安装器。安装用 initramfs 校验底板、目标介质、容量及压缩载荷，校验回读结果后最后写盘头。 |
+| `SDFLASH-*.img.xz` | SD 安装盘。本版 U-Boot 仅在 ROM 从 SD 启动时运行安装器。旧版 U-Boot 可能从 eMMC 启动时也会自动运行可信的 SD 安装器。安装用 initramfs 校验核心板设备树、启动标志、目标介质、容量及压缩载荷，校验回读结果后最后写盘头。 |
 | `Core62L-*.raucb` | RAUC verity 升级包，供同产品 A/B 系统使用。写非活动系统槽，独立判断是否需要更新共享启动器。 |
 
 `SHA256SUMS` 用于核对文件传输。完整流程还检查初始 GPT、双份环境 CRC、启动证书、
 SPL 与内核及安装器 FIT 签名、dm-verity、RAUC 签名及实际解包内容。安装盘内的 BURN
 和独立 BURN 必须逐字节一致，OTA 内的启动器、FIT 和根文件系统也必须与 BURN 一致。
 `PENDING-VALIDATION.txt` 表示仍待板测。示例版本号和测试密钥只用于本地验证，禁止用于量产或发布。
+
+### 在 EVM 上核对两种启动路径
+
+SDFLASH 采用 `conf-core`，串口型号应为 `InHand Core62L (core only)`，只使用刷机所需的核心板资源。
+安装完成并拔卡后，系统由 `conf-evm` 加载完整底板设备树，型号应为 `InHand Core62L on Core62L-EVM`。
+两者共用 [核心板配置](board-support/ti-linux-kernel-6.18.38+git-ti-rt/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtsi)。
+RT 内核关闭 CPU 空闲管理时不会注册相应的 PSCI 父电源域，两种启动都不应出现
+`failed to get parent domain` 或 `rolling back child map`。
+
+默认只接受一个独立的 `som.flasher=1` 参数。若旧启动器报 `installer boot required`，
+先核对串口中的 `Kernel command line`。确需迁移且已批准清除 eMMC 时，可仅对本次构建指定
+`SDFLASH_LEGACY_PREFIX`（旧标志中 `.flasher=1` 前的名称）。安装器把该完整参数的
+SHA-256 放入签名的 initramfs。缺失、重复、冲突或未知标志会终止安装。
+**旧启动器可能在插卡上电后直接擦写 eMMC，没有二次提示。** 迁移后取消此变量。
+
+若完整系统报告 RTC 低压，先核对 `cat /sys/class/rtc/rtc0/hctosys`、`date -u`
+和 `chronyc tracking`。低压、无效或早于构建时间的 RTC 不作为可信审计时源。
+网络校时后断电重启再核对走时，若仍报低压，检查 RTC 备用供电。
 
 ### 调整策略与替换密钥
 

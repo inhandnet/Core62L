@@ -80,6 +80,15 @@ done
 "$tools/fit_check_sign" -f "$p/loader/u-boot.img" -k "$p/spl-control.dtb" > "$w/verify" 2>&1
 for img in "$p/fitImage" "$w/flasher.itb"; do
     conf=$(fdtget "$img" /configurations default)
+    board=evm
+    args=()
+    if [[ $img = "$w/flasher.itb" ]]; then
+        board=core
+        args=(--installer)
+    fi
+    [[ $conf = "conf-$board" && $(fdtget "$img" "/configurations/$conf" fdt) = "fdt-$board" ]]
+    "$tools/dumpimage" -T flat_dt -p 2 -o "$w/$board.dtb" "$img" >/dev/null
+    python3 -IB scripts/check-linux.py "$w/$board.dtb" AM62L31 "${args[@]}"
     [[ $(fdtget "$img" "/configurations/$conf/signature" key-name-hint) = "$fit_label" ]]
     "$tools/fit_check_sign" -f "$img" -k "$p/control.dtb" >> "$w/verify" 2>&1
     "$tools/dumpimage" -T flat_dt -p 1 -o "$w/${img##*/}.lz4" "$img" >/dev/null
@@ -89,6 +98,13 @@ read_member() {
     lz4 -dc "$w/$1.lz4" | cpio --quiet -i --to-stdout "$2" "/$2" "./$2"
 }
 read_member flasher.itb etc/sdflash.conf > "$w/card.conf"
+read_member flasher.itb init | cmp - filesystem/flasher/init
+read_member flasher.itb etc/check-boot | cmp - filesystem/flasher/check-boot
+digest=
+if [[ -v SDFLASH_LEGACY_PREFIX ]]; then
+    digest=$(printf '%s.flasher=1' "$SDFLASH_LEGACY_PREFIX" | sha256sum | cut -d' ' -f1)
+fi
+grep -Fxq "LEGACY_MARKER_SHA256=$digest" "$w/card.conf"
 grep -Fxq "IMAGE_XZ_SHA256=$(sha256sum "$w/burn.xz" | cut -d' ' -f1)" "$w/card.conf"
 read_member fitImage security/etc/rauc/keyring.pem | cmp - "$KEYS/ota/keyring.pem"
 read_member fitImage security/etc/core62l-security.toml | cmp - "${SECURITY_DIR:-$OUT/security}/etc/core62l-security.toml"

@@ -65,6 +65,7 @@ else
     fi
 fi
 python3 -IB scripts/check-linux.py "$OUT/linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb" AM62L31
+python3 -IB scripts/check-linux.py "$OUT/linux/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtb" AM62L31 --installer
 python3 -IB scripts/test-ab.py
 build=$(realpath -m "${BUILD_DIR:-$OUT/build}")
 mkdir -m700 "$build"

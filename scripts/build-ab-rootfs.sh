@@ -62,7 +62,11 @@ for id in 6002 0904; do
     grep -qi "usb:v2C7Cp$id" "$root"/usr/lib/modules/*/modules.alias || die "missing $id"
 done
 printf 'PRODUCT=Core62L\nVERSION=%s\nLAYOUT=ab1\n' "$VERSION" >"$root/etc/core62l-release"
-printf 'SOM_PRODUCT=Core62L\nSOM_VERSION=%s\n' "$VERSION" >"$root/etc/som-release"
+printf 'SOM_PRODUCT=Core62L\nSOM_VERSION=%s\nSOM_BUILD_TIME=%s\n' \
+    "$VERSION" "$(date -u -d "@$EPOCH" +%FT%TZ)" >"$root/etc/som-release"
+# systemd uses the file's mtime as a minimum clock when the RTC is invalid.
+install -m644 /dev/null "$root/usr/lib/clock-epoch"
+touch -d "@$EPOCH" "$root/usr/lib/clock-epoch"
 dpkg-query --admindir="$root/var/lib/dpkg" -W -f '${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > "$OUT.packages.tsv"
 SLOT_BYTES=$(python3 -IB -c 'import tomllib; print(tomllib.load(open("layout/layout.toml","rb"))["partitions"]["rootfs_a"][1]*1048576)')
 BLOCK=4096

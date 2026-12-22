@@ -7,6 +7,7 @@ out=$(realpath -e "${1:?supply the BSP build directory}")
 dtb=linux/arch/arm64/boot/dts/ti/k3-am62l3-evm.dtb
 image=linux/arch/arm64/boot/Image
 python3 -I scripts/check-linux.py "$out/$dtb" AM62L31
+python3 -I scripts/check-linux.py "$out/linux/arch/arm64/boot/dts/ti/k3-am62l3-core62l.dtb" AM62L31 --installer
 python3 -I scripts/check-uboot.py "$out/uboot" AM62L31
 python3 -I - "$out" "$image" <<'PY'
 from pathlib import Path
