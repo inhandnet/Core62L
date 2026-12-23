@@ -329,6 +329,8 @@ def build_sdflash(args):
             "flasher.itb", cwd=work)
         files = [regular_input(args.loader_dir / name, 2_000_000) for name in ("tiboot3.bin", "tispl.bin")]
         files += [regular_input(args.loader_dir / "u-boot.img"), work / "flasher.itb", image]
+        # Customers edit this file on their computer before they use the card.
+        files += [regular_input(SDK / "rootfs/sysconfig.txt", 16384)]
         content = sum(path.stat().st_size for path in files)
         fat_size = max(64 * MIB, (content + content // 20 + 8 * MIB + MIB - 1) // MIB * MIB)
         fat = work / "sdflash.fat"

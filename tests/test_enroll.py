@@ -108,18 +108,44 @@ public_key=$(cat)
 check_key
 """, data=line, success=False)
 
-    def test_password_fallback_and_confirmation(self):
-        self.shell("""
-user=debian password=weak
-chpasswd() { grep -qx 'debian:accepted'; }
+    def test_password_policy_decides_about_the_first_login(self):
+        code = """
+user=debian password='%s'
+chpasswd() {
+    if [[ ${1-} == -c ]]; then cat; else grep -qx 'debian:Accepted-pass-1'; fi
+}
+chage() { printf 'EXPIRED %%s\\n' "$*"; }
 set_password
 [[ ! -v password ]]
-""", data="bad\nmatch\naccepted\naccepted\n")
+printf 'temporary=%%s\\n' "$temporary"
+"""
+        self.assertEqual(self.shell(code % "Accepted-pass-1"), "temporary=0\n")
+        # The initial password and a weak one open the first login only.
+        for given, used in (("", "123456"), ("123456", "123456"), ("short", "short")):
+            self.assertEqual(self.shell(code % given),
+                             f"debian:{used}\nEXPIRED -d 0 debian\ntemporary=1\n")
+
+    def test_no_password_without_forced_change(self):
         self.shell("""
 user=debian password=
-chpasswd() { return 0; }
+chpasswd() { [[ ${1-} == -c ]]; }
+chage() { return 1; }
 set_password
-""", data="bad\nmismatch\n", success=False)
+""", success=False)
+
+    def test_mistakes_fall_back_to_the_defaults(self):
+        (self.work / "ok").write_bytes((ROOT.parent / "sysconfig.txt").read_bytes())
+        self.config.write_bytes((self.work / "ok").read_bytes())
+        show = "load_settings sysconfig.txt\nprintf '%s|%s|%s|%s' \"$user\" \"$password\" \"$host\" \"$zone\"\n"
+        # The file on the card is valid as it is, also after Notepad saved it.
+        self.assertEqual(self.shell(show), "debian|123456||Etc/UTC")
+        self.config.write_bytes(b"\xef\xbb\xbf" + (self.work / "ok").read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(self.shell(show), "debian|123456||Etc/UTC")
+        for bad in (b"user_name=root\n", b"unknown=1\n", b"hostname=Not_Valid\n", b"timezone=../../etc/shadow\n",
+                    b"timezone=Mars/Base\n", b"user_password=a\nuser_password=b\n"):
+            with self.subTest(bad=bad):
+                self.config.write_bytes(bad)
+                self.assertEqual(self.shell(show).splitlines()[-1], "debian|||")
 
     def test_existing_account(self):
         for passwd in ("system", "debian"):

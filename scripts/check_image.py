@@ -163,7 +163,7 @@ def fat32(get, start, sectors, expected):
         if name in LOADERS:
             require(sha(data) == expected[name], "FAT digest " + name)
         else:
-            require(all(not x.strip() or x.strip().startswith(b"#") for x in data.splitlines()), "populated sysconfig")
+            require(data == (Path(__file__).resolve().parents[1]/"rootfs/sysconfig.txt").read_bytes(), "changed sysconfig")
     require(entries == set(LOADERS) | {"sysconfig.txt"} and not long_name, "missing FAT entry")
 
 

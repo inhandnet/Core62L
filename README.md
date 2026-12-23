@@ -39,7 +39,7 @@ Board support package for the InHand Core62L system on module (SOM) and the Core
   - [5.6 Migrate from an Older Loader](#56-migrate-from-an-older-loader)
 - [6. Partition Layout](#6-partition-layout)
 - [7. First Boot and Login](#7-first-boot-and-login)
-  - [7.1 Set the Password](#71-set-the-password)
+  - [7.1 First Login](#71-first-login)
   - [7.2 Network and Status Commands](#72-network-and-status-commands)
   - [7.3 Startup Messages](#73-startup-messages)
 - [8. System Updates](#8-system-updates)
@@ -346,7 +346,9 @@ xz -dc Core62L-SDFLASH-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=pr
 sync
 ```
 
-`umount` reports an error if the card is not mounted. You can also write the `.img.xz` file with balenaEtcher.
+`umount` reports an error if the card is not mounted. You can also write the `.img.xz` file with Armbian Imager (**Use Custom Image**) or balenaEtcher.
+
+**Optional: change the settings first.** Open the `SDFLASH` drive on your computer after writing the card, on Windows as well, and edit [sysconfig.txt](rootfs/sysconfig.txt) with a text editor. It holds the user name, password, SSH public key, host name and time zone. Keep the file name and safely eject the card. The installer copies the file to the new system, which reads and deletes it on its first boot. The card keeps its copy, so delete your password there if you store or pass on the card.
 
 ### 5.4 Flash with the A/B Loader Installed
 
@@ -414,16 +416,23 @@ The initial image lists only `loader` in its partition table. U-Boot adds the ot
 
 ## 7. First Boot and Login
 
-### 7.1 Set the Password
+### 7.1 First Login
 
-There is no default password. On a new installation:
+The system sets itself up on the first boot, without a serial console or a restart. The initial login is:
 
-1. Connect UART0 at 115200 8N1 and wait for `login:`.
-2. Enter `debian`.
-3. Enter and confirm a password with at least 12 characters from three of these classes: lowercase, uppercase, digits and symbols.
-4. After `Setup complete`, the normal login prompt appears **without a restart**. Log in as `debian` with the new password.
+| User name | Initial password |
+| --- | --- |
+| `debian` | `123456` |
 
-A blank password, Ctrl+C or Ctrl+D returns to `login:`. SSH stays disabled until setup is complete. Each board creates its own SSH host keys, and root remains locked.
+1. Log in on UART0 (115200 8N1) or over SSH. The second Ethernet port has the fixed address `192.168.4.100`, for a direct connection to your computer: `ssh debian@192.168.4.100`.
+2. Enter the initial password. The system asks for the current password again, then for a new one. Use at least 12 characters from three of these classes: lowercase, uppercase, digits and symbols.
+3. Over SSH, the connection closes after the change. Log in again with the new password.
+
+Until you change it, the initial password gives no shell, runs no command and transfers no file. A password that you set in `sysconfig.txt` ([Section 5.3](#53-write-the-sdflash-card)) and that meets the rules is used as it is, without this step. A weaker one must be changed at the first login as well.
+
+> **Warning:** The initial password is public, and whoever logs in first sets the new one. Complete the first login on a direct connection or a trusted network, or set your own password in `sysconfig.txt` before installation.
+
+A mistake in `sysconfig.txt` is reported on the serial console, and the default settings apply. Each board creates its own SSH host keys, and root remains locked.
 
 ### 7.2 Network and Status Commands
 
@@ -604,7 +613,7 @@ sfdisk --list "$img/core62l-development.img"
 | BOOT, FAT32 | 2,048 | 64 MiB | Loaders and `sysconfig.txt` |
 | rootfs, ext4 | 133,120 | 1,983 MiB | Kernel, device tree, modules and Debian |
 
-The first boot expands the root partition to use the whole card, then follows the password steps in Section 7.1. The optional [sysconfig.txt](rootfs/sysconfig.txt) supports `user_name`, `user_password` and `user_ssh_key`. It is stored as plain text, so prefer entering the password on the console.
+The first boot expands the root partition to use the whole card, then uses [sysconfig.txt](rootfs/sysconfig.txt) as described in Section 7.1.
 
 > **Note:** This image has not been qualified on hardware. Keep `verified.json`, `packages.tsv` and the SPDX file with the image they describe.
 
