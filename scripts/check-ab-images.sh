@@ -57,6 +57,7 @@ print("PASS GPT and CRC, both factory environments, kernel and root slots")
 PY
 xz -dc "$sd" > "$w/sd.img"
 mcopy -i "$w/sd.img@@1048576" "::${burn##*/}.xz" "$w/burn.xz"
+mcopy -i "$w/sd.img@@1048576" ::sysconfig.txt - | cmp - rootfs/sysconfig.txt
 xz -dc "$w/burn.xz" | cmp - "$burn"
 for file in tiboot3.bin tispl.bin u-boot.img; do
     for image in "$burn" "$w/sd.img"; do

@@ -1,5 +1,24 @@
-# Core62L first boot. Account fields only. Use the local serial console
-# for the password to avoid storing it on the boot volume.
-# user_name=debian
-# user_password=
-# user_ssh_key=
+# Settings for the first boot
+#
+# Edit this file on your computer before you put the card in the board. Save it
+# as plain text and keep the name sysconfig.txt. Everything also works unchanged.
+
+# ---- Login --------------------------------------------------------------
+# The initial password is public. If you keep it, you must set a new one when
+# you log in for the first time, on the serial console or over SSH.
+# Your own password is kept if it has at least 12 characters from three of these
+# classes: lowercase letters, uppercase letters, digits and symbols.
+user_name=debian
+user_password=123456
+
+# One OpenSSH public key, for example: ssh-ed25519 AAAA... you@computer
+#user_ssh_key=
+
+# ---- System --------------------------------------------------------------
+# Without an entry the board is called after the product.
+#hostname=
+timezone=Etc/UTC
+
+# ---- Network -------------------------------------------------------------
+# First Ethernet port: address from DHCP. Second port: 192.168.4.100/24.
+# Change these after login with nmcli.

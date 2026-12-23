@@ -1,6 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Invoked on the local serial console. Do not trace secrets.
+# Runs once on the first boot, without questions. Do not trace secrets.
+
+# The initial password is public. PAM asks for a new one at the first login.
+initial_password=123456
 
 fail() {
     printf 'Enrollment stopped: %s\n' "$1" >&2
@@ -14,7 +17,7 @@ valid_user() {
 read_settings() {
     local file=$1 line key value size raw=
     local -A seen=()
-    user=debian password= public_key=
+    user=debian password= public_key= host= zone=
     [[ ! -L $file ]] || return 1
     [[ -e $file ]] || return 0
     [[ -f $file ]] || return 1
@@ -23,11 +26,12 @@ read_settings() {
     # read -d '' succeeds at a NUL. Reject partial reads and embedded NULs.
     if IFS= read -r -d '' raw < "$file"; then return 1; fi
     ((${#raw} == size)) || return 1
+    raw=${raw#$'\xef\xbb\xbf'} # written by some Windows editors
     while IFS= read -r line; do
         line=${line%$'\r'}
         [[ $line != *$'\r'* ]] || return 1
         [[ $line =~ ^[[:blank:]]*(#.*)?$ ]] && continue
-        [[ $line =~ ^[[:blank:]]*(user_name|user_password|user_ssh_key)[[:blank:]]*=[[:blank:]]*(.*)$ ]] || return 1
+        [[ $line =~ ^[[:blank:]]*(user_name|user_password|user_ssh_key|hostname|timezone)[[:blank:]]*=[[:blank:]]*(.*)$ ]] || return 1
         key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
         [[ ! -v seen[$key] && ! $value =~ [[:cntrl:]] ]] || return 1
         seen[$key]=1
@@ -35,9 +39,20 @@ read_settings() {
             user_name) user=${value:-debian} ;;
             user_password) password=$value ;;
             user_ssh_key) public_key=$value ;;
+            hostname) host=$value ;;
+            timezone) zone=$value ;;
         esac
     done <<< "$raw"
-    valid_user "$user"
+    valid_user "$user" &&
+        [[ -z $host || $host =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] &&
+        [[ -z $zone || $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]
+}
+
+# A mistake in the file must not leave a board that nobody can reach.
+load_settings() {
+    if read_settings "$1" && check_key && [[ -z $zone || -f /usr/share/zoneinfo/$zone ]]; then return 0; fi
+    printf 'sysconfig.txt has a mistake and is not used. The default settings apply.\n'
+    user=debian password= public_key= host= zone=
 }
 
 check_key() {
@@ -51,76 +66,26 @@ check_key() {
     ssh-keygen -lf - <<< "$public_key" >/dev/null 2>&1
 }
 
-# The account is created locked. This prompt offers no shell or SSH access.
-# A valid preconfigured password can still complete unattended setup.
-read_interruptible() {
-    # An empty trap alone would resume the blocked Bash read.
-    trap 'return 130' INT
-    IFS= read -r "$@"
-}
-
-read_field() {
-    local rc=0
-    read_interruptible "$@" || rc=$?
-    trap ':' INT
-    return "$rc"
-}
-
-first_login() {
-    local name
-    while :; do
-        printf '\nFirst login. Enter %s to set the initial password.\n' "$user"
-        if ! read_field -p 'login: ' name; then
-            printf '\n'
-            sleep 1
-            continue
-        fi
-        [[ $name == "$user" ]] && return 0
-        [[ -z $name ]] || printf 'Use the initial account shown above.\n'
-    done
-}
-
+# A password that meets the policy is final. Any other one, such as the initial
+# password, only opens the first login, where PAM asks for a new password before
+# it allows a shell, a command, a file transfer or sudo.
 set_password() {
-    local confirm interactive=0
-    if [[ -t 0 ]]; then
-        interactive=1
-        trap ':' INT
+    if [[ -n $password ]] && printf '%s:%s\n' "$user" "$password" | chpasswd 2>/dev/null; then
+        temporary=0
+    else
+        printf '%s:%s\n' "$user" "${password:-$initial_password}" | chpasswd -c YESCRYPT || return 1
+        chage -d 0 "$user" || return 1
+        temporary=1
     fi
-    while :; do
-        if [[ -n $password ]]; then
-            if printf '%s:%s\n' "$user" "$password" | chpasswd; then
-                break
-            fi
-            printf 'Password rejected. Follow the password policy and try again.\n'
-        fi
-        password= confirm=
-        if ((interactive)); then first_login; fi
-        printf 'Set a password for %s (12+ characters, at least three character classes).\n' "$user"
-        if ! read_field -s -p 'New password: ' password; then
-            password=
-            ((interactive)) || return 1
-            printf '\nSetup cancelled. Account remains locked.\n'
-            continue
-        fi
-        printf '\n'
-        if [[ -z $password ]]; then
-            printf 'Password required before login. Account remains locked.\n'
-            continue
-        fi
-        if ! read_field -s -p 'Confirm password: ' confirm; then
-            password=
-            ((interactive)) || return 1
-            printf '\nSetup cancelled. Account remains locked.\n'
-            continue
-        fi
-        printf '\n'
-        if [[ $password != "$confirm" ]]; then
-            printf 'Passwords differ.\n'
-            password=
-        fi
-    done
-    trap - INT
-    unset password confirm
+    unset password
+}
+
+apply_names() {
+    if [[ -n $host ]]; then
+        printf '%s\n' "$host" > /etc/hostname || return 1
+        hostname "$host" || return 1
+    fi
+    if [[ -n $zone ]]; then ln -sfn "/usr/share/zoneinfo/$zone" /etc/localtime || return 1; fi
 }
 
 save_state() {
@@ -196,16 +161,16 @@ enroll_account() (
     set -euo pipefail
     umask 077
     export LC_ALL=C
-    local file=$1 state=/var/lib/som-enroll user password public_key
+    local file=$1 state=/var/lib/som-enroll user password public_key host zone temporary
     [[ $EUID == 0 && $(passwd -S root) == 'root L '* ]] || fail 'Root must be locked.'
     [[ ! -L $state ]] || fail 'Invalid setup directory.'
     install -d -m 0700 -o root -g root "$state" || fail 'State directory failed.'
     if [[ -f $state/ready ]]; then return 0; fi
     if [[ ! -f $state/configured ]]; then
-        read_settings "$file" || fail 'Correct the three account fields in sysconfig.txt and restart.'
-        check_key || fail 'Invalid SSH public key.'
+        load_settings "$file"
         prepare_user
         set_password || fail 'Password setup incomplete.'
+        apply_names || fail 'Cannot set the host name or time zone.'
         [[ $(passwd -S "$user") == "$user P "* ]] || fail 'Password not active.'
         install_key
         ssh-keygen -A || fail 'SSH host keys failed.'
@@ -213,6 +178,9 @@ enroll_account() (
         install -d -m 0755 /run/sshd || fail 'SSH runtime directory failed.'
         /usr/sbin/sshd -t || fail 'SSH configuration check failed.'
         sync || fail 'System synchronization failed.'
+        if ((temporary)); then
+            printf 'You will be asked for a new password at the first login.\n'
+        fi
         save_state configured "$user"
     fi
     local key=/etc/ssh/ssh_host_ed25519_key derived
@@ -253,7 +221,7 @@ main() {
     sync
     # som-handover.service starts the normal system once this service has
     # exited and released the serial console. No restart is needed.
-    printf '\nSetup complete. Starting the system, then log in as %s.\n' \
+    printf '\nSetup complete. Starting the system. Log in as %s on this console or over SSH.\n' \
         "$(< /var/lib/som-enroll/ready)"
 }
 

@@ -172,6 +172,30 @@ dd if=/tmp/head of="$EMMC" bs=1M conv=fsync 2>/dev/null || fail "writing the eMM
 blockdev --flushbufs "$EMMC" || fail "flushing the eMMC cache"
 [ "$(dd if="$EMMC" bs=1M count="$HEAD_MIB" 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$HEAD_SHA256" ] ||
 	fail "verification of the eMMC head failed"
+# The settings that the customer edited on the card move to the new system,
+# which reads and deletes them on its first boot. It also works without them,
+# so a problem here is only reported. The card itself is never changed.
+copy_settings() {
+	local size i=0
+	size=$(stat -c %s /mnt/sysconfig.txt) && [ "$size" -le 16384 ] || return 1
+	blockdev --rereadpt "$EMMC" || return 1
+	while [ ! -b "${EMMC}p1" ]; do
+		i=$((i + 1))
+		[ "$i" -le 50 ] || return 1
+		sleep 0.1
+	done
+	mkdir -p /tmp/loader && mount -t vfat -o nosuid,nodev,noexec "${EMMC}p1" /tmp/loader || return 1
+	cp /mnt/sysconfig.txt /tmp/loader/sysconfig.txt && sync && cmp -s /mnt/sysconfig.txt /tmp/loader/sysconfig.txt
+	i=$?
+	umount /tmp/loader && return "$i"
+}
+if [ -f /mnt/sysconfig.txt ]; then
+	if copy_settings; then
+		say "settings from sysconfig.txt copied"
+	else
+		say "settings from sysconfig.txt not copied; the default settings apply"
+	fi
+fi
 umount /mnt	# read-only; nothing is open on the card from here on
 STAGE=done
 sync
