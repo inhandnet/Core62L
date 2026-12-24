@@ -558,7 +558,7 @@ This table describes the software configuration. Confirm the carrier revision an
 | Function | Configuration |
 | --- | --- |
 | Memory | 1 GiB DDR4 at `0x80000000` |
-| Storage | `mmc0` eMMC, `mmc1` SD card, `mmc2` SDIO Wi-Fi |
+| Storage | `mmc0` eMMC, `mmc1` SD card, `mmc2` SDIO Wi-Fi. SD cards and USB sticks can use FAT32, exFAT or ext4. |
 | Debug console | UART0, `ttyS0`, 115200 8N1 |
 | Serial ports | UART1 (RS-485), UART4 |
 | Ethernet | Two 10/100 Mbps RMII ports |
