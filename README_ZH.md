@@ -558,7 +558,7 @@ python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 | 功能 | 配置 |
 | --- | --- |
 | 内存 | 1 GiB DDR4，起始地址 `0x80000000` |
-| 存储 | `mmc0` eMMC、`mmc1` SD 卡、`mmc2` SDIO Wi-Fi |
+| 存储 | `mmc0` eMMC、`mmc1` SD 卡、`mmc2` SDIO Wi-Fi。SD 卡和 U 盘可用 FAT32、exFAT 或 ext4。 |
 | 调试串口 | UART0，`ttyS0`，115200 8N1 |
 | 串口 | UART1（RS-485）、UART4 |
 | 以太网 | 两个 10/100 Mbps RMII 网口 |
