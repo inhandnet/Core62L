@@ -8,7 +8,7 @@ ExecStart=/usr/lib/som-ota/audit-access
 Restart=on-failure
 RestartSec=5
 Nice=10
-# Reads the journal and writes /audit; nothing else.
+# Reads the journal, writes /audit and keeps its position in /run/som.
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes

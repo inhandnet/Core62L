@@ -3,9 +3,10 @@
 logins and their failures, account locks (pam_faillock), sudo and su, picked
 from the journal and written as audit records with audit-log. Switched off by
 AUDIT_ACCESS="no" in the security layer's /etc/som/audit.conf (system
-events are always recorded). The journal cursor is kept in /audit, so a reboot
-neither loses nor repeats events; the first start begins at the end of the
-journal."""
+events are always recorded). Each boot is read from its first journal entry,
+so events logged before this service started are not lost. The read position
+is kept only in /run: a restart within the same boot continues after it, and
+nothing but the audit log is stored in /audit."""
 
 import json
 import os
@@ -14,7 +15,8 @@ import subprocess
 import sys
 
 AUDIT_LOG = "/usr/lib/som-ota/audit-log"
-CURSOR = "/audit/.access-cursor"
+POSITION = "/run/som/audit-access.position"
+OLD_POSITION = "/audit/.access-cursor"                # of earlier versions
 CONF = "/run/som/layers/security/etc/som/audit.conf"
 IDENTIFIERS = ("sshd-session", "sshd", "sudo", "login", "su")
 
@@ -70,17 +72,46 @@ def enabled():
     return True
 
 
+def saved_position():
+    """The position saved earlier in this boot, or "" if none or unusable."""
+    try:
+        with open(POSITION) as f:
+            position = f.read().strip()
+    except (OSError, ValueError):
+        return ""
+    if not position.isprintable() or not position:
+        return ""
+    check = subprocess.run(["journalctl", "-q", "--lines=0", f"--after-cursor={position}"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return position if check.returncode == 0 else ""
+
+
+def save_position(position):
+    try:
+        os.makedirs(os.path.dirname(POSITION), exist_ok=True)
+        with open(POSITION + ".tmp", "w") as f:
+            f.write(position)
+        os.replace(POSITION + ".tmp", POSITION)
+    except OSError:
+        pass
+
+
 def main():
     if not enabled():
         print("access audit switched off by the security layer (AUDIT_ACCESS=no)")
         return 0
+    for stale in (OLD_POSITION, OLD_POSITION + ".tmp"):
+        try:
+            os.remove(stale)
+        except OSError:
+            pass
     cmd = ["journalctl", "-f", "-q", "-o", "json", "--output-fields=SYSLOG_IDENTIFIER,MESSAGE"]
     cmd += [f"--identifier={i}" for i in IDENTIFIERS]
-    try:
-        with open(CURSOR) as f:
-            cmd.append(f"--after-cursor={f.read().strip()}")
-    except OSError:
-        cmd += ["--lines=0"]
+    position = saved_position()
+    if position:
+        cmd.append(f"--after-cursor={position}")
+    else:
+        cmd += ["--boot", "--lines=all"]              # from the first entry of this boot
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as journal:
         for line in journal.stdout:
             try:
@@ -93,14 +124,9 @@ def main():
             args = event(str(entry.get("SYSLOG_IDENTIFIER", "")), str(msg or ""))
             if args:
                 subprocess.run([AUDIT_LOG, *args], check=False)
-            cursor = entry.get("__CURSOR")
-            if cursor and args:
-                try:
-                    with open(CURSOR + ".tmp", "w") as f:
-                        f.write(cursor)
-                    os.replace(CURSOR + ".tmp", CURSOR)
-                except OSError:
-                    pass
+            position = entry.get("__CURSOR")
+            if position and args:
+                save_position(position)
     return 1                                          # journalctl ended: let systemd restart us
 
 
