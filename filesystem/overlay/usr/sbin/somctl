@@ -11,6 +11,9 @@ case "${1:-}" in
         [ ! -s /run/som/degraded ] || cat /run/som/degraded
         [ ! -s /run/som/ota-reject ] || cat /run/som/ota-reject
         exec rauc status ;;
+    factory-reset)
+        shift
+        exec /usr/sbin/factory-reset "$@" ;;
     security)
         cat /run/som/layers/security/etc/som/security.toml
         exec openssl x509 -noout -fingerprint -sha256 -in /run/som/layers/security/etc/rauc/keyring.pem ;;
@@ -31,5 +34,5 @@ case "${1:-}" in
     efuse)
         [ "$#" = 2 ] && [ "$2" = show ] || exit 2
         exec /usr/sbin/efuse show ;;
-    *) echo "usage: somctl status | security | audit | update BUNDLE | efuse show" >&2; exit 2 ;;
+    *) echo "usage: somctl status | security | audit | update BUNDLE | factory-reset | efuse show" >&2; exit 2 ;;
 esac

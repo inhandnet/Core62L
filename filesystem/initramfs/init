@@ -101,6 +101,8 @@ prepare() {
 	local name="$1" dir="$2" opts="$3" dev rc
 	dev="$(part "$name")" || { log "$name: partition missing"; return 1; }
 	if ! $BLKID "$dev" | grep -q ' TYPE='; then
+		# Do not retry a reset through the blank-partition path.
+		[ "$name" != userdata ] || [ -z "$RESET_RESULT" ] || return 1
 		# No destructive recovery on an I/O failure or unrecognized data.
 		dd if="$dev" of=/tmp/first-mib bs=1M count=1 2>/dev/null || return 1
 		[ "$(wc -c </tmp/first-mib)" -eq 1048576 ] || return 1
@@ -116,7 +118,42 @@ prepare() {
 	mount -t ext4 -o "$opts" "$dev" "$dir"
 }
 
+# One-shot reset of the installed A/B system. The request contains the slot,
+# device and ext4 UUID. Never take a device path or command from that file.
+reset_userdata() {
+	local request=/mnt/persist/.som-factory-reset dev uuid valid=0
+	[ -e "$request" ] || [ -L "$request" ] || return 0
+	RESET_RESULT=failed
+	# 54 bytes including the newline: A /dev/mmcblk0p8 <36-byte UUID>
+	if [ ! -L "$request" ] && [ -f "$request" ] &&
+	   [ "$(stat -c '%u:%g:%a:%h:%s' "$request")" = 0:0:600:1:54 ] &&
+	   [ "$DEV" = mmcblk0 ] && [ "$FALLBACK" = 0 ] && [ -z "$DEGRADED" ] &&
+	   [ ! -e /mnt/audit/.ota-pending ] &&
+	   [ "$($FW_PRINTENV -n BOOT_ACTIVE)" = "$SLOT" ] &&
+	   [ "$($FW_PRINTENV -n "BOOT_${SLOT}_BOOTABLE")" = 1 ] &&
+	   [ "$($FW_PRINTENV -n "BOOT_${SLOT}_SUCCESSFUL")" = 1 ] &&
+	   [ "$($FW_PRINTENV -n EFUSE_REQ)" = 0 ] &&
+	   dev="$(part userdata)" && [ "$dev" = /dev/mmcblk0p8 ] &&
+	   [ "$($BLKID -p -s TYPE -o value "$dev")" = ext4 ] &&
+	   uuid="$($BLKID -p -s UUID -o value "$dev")" && [ -n "$uuid" ] &&
+	   printf '%s %s %s\n' "$SLOT" "$dev" "$uuid" | cmp -s - "$request"; then
+		valid=1
+	fi
+
+	# Consume even a stale request. A failed format or power loss must not
+	# re-arm a destructive operation on the next boot.
+	rm "$request" && sync -f /mnt/persist && [ ! -e "$request" ] || return 1
+	[ "$valid" = 1 ] || return 1
+	$MKE2FS -t ext4 -q -F -E nodiscard -L userdata "$dev" || return 1
+	RESET_RESULT=done
+}
+
+RESET_RESULT=
+prepare persist /mnt/persist nosuid,nodev || DEGRADED="${DEGRADED}persist "
+prepare audit /mnt/audit nosuid,nodev,noexec || DEGRADED="${DEGRADED}audit "
+reset_userdata || log "factory reset failed"
 if ! prepare userdata /mnt/userdata defaults; then
+	[ -z "$RESET_RESULT" ] || RESET_RESULT=failed
 	DEGRADED="${DEGRADED}userdata "
 	mkdir -p /mnt/userdata
 	mount -t tmpfs -o mode=0755 tmpfs /mnt/userdata
@@ -133,11 +170,12 @@ if ! mount -t overlay overlay -o \
 		fatal "overlay"
 fi
 
-prepare persist /mnt/persist nosuid,nodev || DEGRADED="${DEGRADED}persist "
-prepare audit /mnt/audit nosuid,nodev,noexec || DEGRADED="${DEGRADED}audit "
-
 mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /newroot/run
 mkdir -p /newroot/run/som/lower
+if [ -n "$RESET_RESULT" ]; then
+	echo "$RESET_RESULT" > /newroot/run/som/factory-reset
+	log "factory reset: $RESET_RESULT"
+fi
 mount --move /lower /newroot/run/som/lower
 for l in security; do
 	if grep -q " /layers/$l " /proc/mounts; then
