@@ -58,7 +58,7 @@ int rsa_exptmod(const unsigned char *in,   unsigned long inlen,
 
 
    /* sanity check on the input */
-   if (mp_cmp(key->N, tmp) == LTC_MP_LT) {
+   if (mp_cmp(key->N, tmp) != LTC_MP_GT) {
       err = CRYPT_PK_INVALID_SIZE;
       goto error;
    }

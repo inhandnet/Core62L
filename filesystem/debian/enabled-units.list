@@ -24,6 +24,7 @@ system/multi-user.target.wants/som-exitrd.service -> /usr/lib/systemd/system/som
 system/multi-user.target.wants/som-mark-good.service -> /usr/lib/systemd/system/som-mark-good.service
 system/multi-user.target.wants/som-ota-config.service -> /usr/lib/systemd/system/som-ota-config.service
 system/multi-user.target.wants/ssh.service -> /usr/lib/systemd/system/ssh.service
+system/multi-user.target.wants/tee-supplicant.service -> /usr/lib/systemd/system/tee-supplicant.service
 system/multi-user.target.wants/wpa_supplicant.service -> /usr/lib/systemd/system/wpa_supplicant.service
 system/sockets.target.wants/docker.socket -> /usr/lib/systemd/system/docker.socket
 system/ssh.service.wants/sshd-keygen.service -> /usr/lib/systemd/system/sshd-keygen.service

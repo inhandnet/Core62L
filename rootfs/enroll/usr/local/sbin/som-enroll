@@ -121,7 +121,7 @@ prepare_user() {
         # Serial ports, logs, networks and peripherals work without sudo. The
         # docker group is left out because it grants full root access.
         groups=sudo
-        for group in dialout adm systemd-journal netdev plugdev audio video bluetooth gpio i2c spi; do
+        for group in dialout adm systemd-journal netdev plugdev audio video bluetooth gpio i2c spi tee; do
             if getent group "$group" >/dev/null; then groups+=,$group; fi
         done
         useradd -m -U -s /bin/bash -G "$groups" -c "SOM $nonce" "$user" || fail 'Cannot create account.'

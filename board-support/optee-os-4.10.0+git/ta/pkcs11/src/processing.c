@@ -1032,6 +1032,8 @@ enum pkcs11_rc entry_processing_key(struct pkcs11_client *client,
 		goto out;
 
 done:
+	if (out_buf)
+		TEE_MemFill(out_buf, 0, out_size);
 	TEE_Free(out_buf);
 	out_buf = NULL;
 
@@ -1062,6 +1064,8 @@ done:
 out:
 	release_active_processing(session);
 out_free:
+	if (out_buf)
+		TEE_MemFill(out_buf, 0, out_size);
 	TEE_Free(proc_params);
 	TEE_Free(template);
 	TEE_Free(head);

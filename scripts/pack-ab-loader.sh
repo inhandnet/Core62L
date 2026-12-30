@@ -35,6 +35,12 @@ for stage in bl1 bl31; do
 done
 cmp "$boot/bl32.bin" "$out/optee/core/tee-pager_v2.bin"
 grep -Fxq CFG_TEE_CORE_LOG_LEVEL=1 "$out/optee/conf.mk"
+# Image-only builds must not reuse a loader from before the embedded token.
+if ! grep -Fxq CFG_EARLY_TA=y "$out/optee/conf.mk" ||
+   ! test -s "$out/optee/ta/pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee.stripped.elf"; then
+    echo 'The loader lacks the built-in PKCS#11 application. Run a full build with a fresh OUT.' >&2
+    exit 1
+fi
 grep -Fxq CONFIG_K3_OPTEE_LOAD_ADDR=0x80200000 "$obj/.config"
 
 

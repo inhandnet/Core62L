@@ -477,10 +477,27 @@ static int sqrmod(void *a, void *b, void *c)
 	return mulmod(a, a, b, c);
 }
 
+/*
+ * Keys are stored in bignums with room for CFG_CORE_BIGNUM_MAX_BITS. The
+ * constant-time functions process every allocated limb, which makes an
+ * RSA-2048 signature many times slower than needed. Pass read-only views
+ * without the leading zero limbs instead. The size of a key is not secret.
+ */
+static mbedtls_mpi without_leading_zeros(const mbedtls_mpi *a)
+{
+	mbedtls_mpi t = *a;
+
+	while (t.n > 1 && !t.p[t.n - 1])
+		t.n--;
+
+	return t;
+}
+
 /* invmod */
 static int invmod(void *a, void *b, void *c)
 {
-	int res = mbedtls_mpi_inv_mod(c, a, b);
+	const mbedtls_mpi n = without_leading_zeros(b);
+	int res = mbedtls_mpi_inv_mod(c, a, &n);
 
 	if (res == MBEDTLS_ERR_MPI_ALLOC_FAILED)
 		return CRYPT_MEM;
@@ -574,18 +591,20 @@ static void montgomery_deinit(void *a)
  */
 static int exptmod(void *a, void *b, void *c, void *d)
 {
+	const mbedtls_mpi e = without_leading_zeros(b);
+	const mbedtls_mpi n = without_leading_zeros(c);
 	int res;
 
 	if (d == a || d == b || d == c) {
 		mbedtls_mpi dest;
 
 		mbedtls_mpi_init_mempool(&dest);
-		res = mbedtls_mpi_exp_mod(&dest, a, b, c, NULL);
+		res = mbedtls_mpi_exp_mod(&dest, a, &e, &n, NULL);
 		if (!res)
 			res = mbedtls_mpi_copy(d, &dest);
 		mbedtls_mpi_free(&dest);
 	} else {
-		res = mbedtls_mpi_exp_mod(d, a, b, c, NULL);
+		res = mbedtls_mpi_exp_mod(d, a, &e, &n, NULL);
 	}
 
 	if (res)

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the real firmware branches with stubbed hardware, without a board."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -19,6 +20,17 @@ def run_c(code):
 
 
 class BootPaths(unittest.TestCase):
+    def test_ab_loader_defaults_install_embedded_token(self):
+        versions = []
+        for name in ("build-ab.sh", "build-ab-uboot.sh"):
+            script = (ROOT / "scripts" / name).read_text()
+            matches = re.findall(r"\$\{LOADER_VERSION:-(\d+\.\d+\.\d+)\}", script)
+            self.assertEqual(len(matches), 1, name)
+            versions.append(tuple(map(int, matches[0].split("."))))
+        self.assertEqual(versions[0], versions[1])
+        # A same-key update skips the shared loader unless its version increases.
+        self.assertGreater(versions[0], (1, 0, 0))
+
     def test_optional_scmi_message(self):
         path = BOARD / "ti-u-boot-2026.01+git/drivers/firmware/scmi/scmi_agent-uclass.c"
         text = path.read_text()

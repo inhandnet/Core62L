@@ -2202,7 +2202,9 @@ TEE_Result TEE_AsymmetricSignDigest(TEE_OperationHandle operation,
 				  digestLen, signature, &sl);
 	*signatureLen = sl;
 
-	if (res != TEE_SUCCESS && res != TEE_ERROR_SHORT_BUFFER)
+	/* An imported key can be unusable, that is an error of the caller */
+	if (res != TEE_SUCCESS && res != TEE_ERROR_SHORT_BUFFER &&
+	    res != TEE_ERROR_BAD_PARAMETERS)
 		TEE_Panic(res);
 
 	return res;

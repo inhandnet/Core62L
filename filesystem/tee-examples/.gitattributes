@@ -1,0 +1,4 @@
+*.bat text eol=crlf
+*.sh text eol=lf
+tee-encrypt text eol=lf
+https-tee.c text eol=lf

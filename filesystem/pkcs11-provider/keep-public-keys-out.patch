@@ -1,0 +1,30 @@
+--- a/src/keymgmt.c
++++ b/src/keymgmt.c
+@@ -763,6 +763,13 @@
+         return RET_OSSL_ERR;
+     }
+-
++
++    /* Only use keys that are in the token. OpenSSL then handles all others
++     * itself. An imported public key, for example of each TLS server, would
++     * stay in the token until the program ends and fill its memory. */
++    if (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) {
++        return RET_OSSL_ERR;
++    }
++
+     if (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) {
+         class = CKO_PRIVATE_KEY;
+     }
+@@ -1417,6 +1424,11 @@
+         return RET_OSSL_ERR;
+     }
+-
++
++    /* Only use keys that are in the token, see p11prov_rsa_import() */
++    if (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) {
++        return RET_OSSL_ERR;
++    }
++
+     if (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) {
+         class = CKO_PRIVATE_KEY;
+     } else if (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) {

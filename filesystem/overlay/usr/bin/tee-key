@@ -1,0 +1,721 @@
+#!/usr/bin/python3
+"""Private keys in OP-TEE. Programs can use a key but cannot read it.
+
+  tee-key status                check the service, chip, free space and key count
+  tee-key init                  initialize the token if necessary
+  tee-key new NAME [SUBJECT]    create a key in the device
+  tee-key import NAME FILE      store an existing private key
+  tee-key csr NAME SUBJECT      certificate request, also to renew a certificate
+  tee-key cert NAME FILE        store the certificate next to the key (optional)
+  tee-key test NAME [CERT]      sign and verify once
+  tee-key sign NAME FILE        write a SHA-256 signature of FILE to FILE.sig
+  tee-key list                  list private keys
+  tee-key transport             write this device's public key for encrypted imports
+  tee-key delete NAME
+  sudo tee-key reset            erase all keys, for example before the device is sold
+
+Use "tee-key COMMAND -h" for options. Use -o FILE to choose an output path.
+"new" and "import" write NAME.pem. It looks like a private key file but only names
+the key in OP-TEE. Give it to programs instead of a private key file. This works with
+the OpenSSL of the system, other programs can use tee-proxy@.service. SUBJECT is for
+example /CN=device-01.
+
+To keep a private key secret on its way to the device, run "tee-key transport", take
+transport.pem to the computer that has the key and encrypt the key there with
+tee-encrypt. "import" accepts plain and encrypted files.
+
+Only root and the group tee can use the keys.
+"""
+import argparse
+import base64
+import binascii
+import ctypes as C
+import fcntl
+import hashlib
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+UL = C.c_ulong
+MODULE = "/usr/lib/aarch64-linux-gnu/libckteec.so.0"
+CONFIG = "/etc/ssl/openssl-tee.cnf"
+LABEL = "device"
+STORAGE = "/persist/tee"
+TRANSPORT = "transport"
+CKA_CLASS, CKA_TOKEN, CKA_PRIVATE, CKA_LABEL, CKA_VALUE, CKA_KEY_TYPE, CKA_ID = 0, 1, 2, 3, 0x11, 0x100, 0x102
+CKA_SENSITIVE, CKA_DECRYPT, CKA_UNWRAP, CKA_SIGN, CKA_VERIFY, CKA_DERIVE = 0x103, 0x105, 0x107, 0x108, 0x10A, 0x10C
+CKA_MODULUS, CKA_MODULUS_BITS, CKA_PUBLIC_EXPONENT = 0x120, 0x121, 0x122
+CKA_EXTRACTABLE, CKA_LOCAL, CKA_EC_PARAMS = 0x162, 0x163, 0x180
+CKA_UNWRAP_TEMPLATE, CKA_ALLOWED_MECHANISMS = 0x40000212, 0x40000600
+CKO_CERTIFICATE, CKO_PUBLIC_KEY, CKO_PRIVATE_KEY, CKK_RSA, CKK_EC = 1, 2, 3, 0, 3
+CKM_RSA_KEY_PAIR_GEN, CKM_EC_KEY_PAIR_GEN, CKM_SHA256, CKM_RSA_AES_KEY_WRAP = 0x0, 0x1040, 0x250, 0x1054
+CKF_RW_SERIAL, CKU_SO, CKU_USER, CKF_NO_PIN, CKF_PIN_SET, CKF_TOKEN_SET = 6, 0, 1, 0x100, 0x8, 0x400
+P256 = bytes.fromhex("06082a8648ce3d030107")
+CURVES = {P256: "EC P-256", bytes.fromhex("06052b81040022"): "EC P-384", bytes.fromhex("06052b81040023"): "EC P-521"}
+TRUE, FALSE = b"\1", b"\0"
+ERRORS = {
+    0x05: "OP-TEE storage error, check the free space of /persist",
+    # Also for a storage that was copied from another device.
+    0x30: "OP-TEE cannot open the key storage. If a restart does not help, restore a backup or erase all keys "
+          "with: sudo tee-key reset",
+    0x31: "not enough memory in OP-TEE",
+}
+
+
+class Attribute(C.Structure):
+    _fields_ = [("type", UL), ("value", C.c_void_p), ("size", UL)]
+
+
+class Mechanism(C.Structure):
+    _fields_ = [("type", UL), ("parameter", C.c_void_p), ("size", UL)]
+
+
+class Oaep(C.Structure):
+    _fields_ = [("hash", UL), ("mgf", UL), ("source", UL), ("data", C.c_void_p), ("size", UL)]
+
+
+class RsaAesWrap(C.Structure):
+    _fields_ = [("aes_bits", UL), ("oaep", C.POINTER(Oaep))]
+
+
+def fail(text):
+    sys.exit(f"tee-key: {text}")
+
+
+def number(value):
+    return bytes(UL(value))
+
+
+def template(items):
+    """Build a CK_ATTRIBUTE array. A value is bytes, or another array for a nested template."""
+    array = (Attribute * len(items))()
+    array.keep = []
+    for entry, (kind, value) in zip(array, items):
+        if isinstance(value, bytes):
+            value = C.create_string_buffer(value, len(value))
+        array.keep.append(value)
+        entry.type, entry.value, entry.size = kind, C.cast(value, C.c_void_p), C.sizeof(value)
+    return array, UL(len(items))
+
+
+class Token:
+    """The token without a PIN. Its access control is the device node /dev/tee0."""
+
+    def __init__(self):
+        if not os.access("/dev/tee0", os.R_OK | os.W_OK):
+            fail("cannot use OP-TEE, only root and the group tee can")
+        # Without this service every OP-TEE call waits for ever.
+        if subprocess.run(["systemctl", "is-active", "--quiet", "tee-supplicant"], check=False).returncode:
+            fail("tee-supplicant is not running, see 'systemctl status tee-supplicant'")
+        for name in ("CKTEEC_LOGIN_TYPE", "CKTEEC_LOGIN_GID"):
+            os.environ.pop(name, None)
+        # The library prints its own messages when OP-TEE refuses the caller, also through stdout.
+        sys.stdout.flush()
+        output, null = [os.dup(1), os.dup(2)], os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, 1)
+            os.dup2(null, 2)
+            self.lib = C.CDLL(MODULE)
+            code = self.raw("C_Initialize", None)
+            C.CDLL(None).fflush(None)
+        finally:
+            os.dup2(output[0], 1)
+            os.dup2(output[1], 2)
+        self.check("C_Initialize", code)
+        self.session = None
+
+    def raw(self, name, *args):
+        function = getattr(self.lib, name)
+        function.restype = UL
+        return function(*args)
+
+    def check(self, name, code):
+        if code:
+            fail(ERRORS.get(code, f"{name} failed (PKCS#11 error 0x{code:x})"))
+
+    def call(self, name, *args):
+        self.check(name, self.raw(name, *args))
+
+    def slots(self):
+        count = UL()
+        self.call("C_GetSlotList", C.c_ubyte(1), None, C.byref(count))
+        slots = (UL * count.value)()
+        self.call("C_GetSlotList", C.c_ubyte(1), slots, C.byref(count))
+        for slot in slots:
+            info = C.create_string_buffer(512)
+            self.call("C_GetTokenInfo", UL(slot), info)
+            yield slot, info.raw[:32].rstrip().decode(errors="replace"), int.from_bytes(info.raw[96:104], "little")
+
+    def open_session(self, slot):
+        self.session = UL()
+        self.call("C_OpenSession", UL(slot), UL(CKF_RW_SERIAL), None, None, C.byref(self.session))
+
+    def init(self):
+        """Create the token once. Returns True if it did not exist."""
+        slots = list(self.slots())
+        for slot, label, flags in slots:
+            if flags & CKF_TOKEN_SET and label == LABEL:
+                if not flags & CKF_NO_PIN:
+                    fail(f"the token '{LABEL}' has a PIN, use pkcs11-tool")
+                if flags & CKF_PIN_SET:
+                    return False
+                break
+        else:
+            free = [slot for slot, _, flags in slots if not flags & CKF_TOKEN_SET]
+            if not free:
+                fail("no free token slot")
+            slot = free[0]
+            self.call("C_InitToken", UL(slot), None, UL(0), LABEL.ljust(32).encode())
+        self.open_session(slot)
+        self.call("C_Login", self.session, UL(CKU_SO), None, UL(0))
+        self.call("C_InitPIN", self.session, None, UL(0))
+        self.call("C_CloseSession", self.session)
+        return True
+
+    def login(self, create=True):
+        if create:
+            self.init()
+        slot = next((n for n, label, flags in self.slots() if flags & CKF_TOKEN_SET and label == LABEL), None)
+        if slot is None:
+            if not create:
+                return None
+            fail("cannot find the device token")
+        self.open_session(slot)
+        self.call("C_Login", self.session, UL(CKU_USER), None, UL(0))
+        return self
+
+    def find(self, *conditions):
+        array, size = template(list(conditions))
+        self.call("C_FindObjectsInit", self.session, array, size)
+        handles, found = (UL * 64)(), UL()
+        result = []
+        while True:
+            self.call("C_FindObjects", self.session, handles, UL(64), C.byref(found))
+            if not found.value:
+                break
+            result += [UL(handle) for handle in handles[:found.value]]
+        self.call("C_FindObjectsFinal", self.session)
+        return result
+
+    def read(self, handle, kind):
+        attribute = Attribute(kind, None, 0)
+        self.call("C_GetAttributeValue", self.session, handle, C.byref(attribute), UL(1))
+        value = C.create_string_buffer(attribute.size)
+        attribute.value = C.cast(value, C.c_void_p)
+        self.call("C_GetAttributeValue", self.session, handle, C.byref(attribute), UL(1))
+        return value.raw
+
+    def key(self, name):
+        found = self.find((CKA_CLASS, number(CKO_PRIVATE_KEY)), (CKA_LABEL, name.encode()))
+        return found[0] if found else None
+
+    def existing(self, name):
+        return self.key(name) or fail(f"no key named '{name}'")
+
+    def remove(self, name, *conditions):
+        for item in self.find((CKA_LABEL, name.encode()), *conditions):
+            self.call("C_DestroyObject", self.session, item)
+
+    def generate(self, mechanism, public, private):
+        public, public_size = template(public)
+        private, private_size = template(private)
+        mechanism, handles = Mechanism(mechanism, None, 0), (UL(), UL())
+        self.call("C_GenerateKeyPair", self.session, C.byref(mechanism), public, public_size,
+                  private, private_size, C.byref(handles[0]), C.byref(handles[1]))
+        return handles
+
+    def transport(self):
+        """RSA key pair to encrypt keys for this device. OP-TEE enforces both limits: it only
+        unwraps, and every key it unwraps is sensitive and not extractable."""
+        key = self.key(TRANSPORT)
+        if key is None:
+            protect, _ = template([(CKA_SENSITIVE, TRUE), (CKA_EXTRACTABLE, FALSE)])
+            _, key = self.generate(
+                CKM_RSA_KEY_PAIR_GEN,
+                [(CKA_TOKEN, FALSE), (CKA_MODULUS_BITS, number(3072)), (CKA_PUBLIC_EXPONENT, b"\1\0\1")],
+                [(CKA_TOKEN, TRUE), (CKA_PRIVATE, TRUE), (CKA_SENSITIVE, TRUE), (CKA_EXTRACTABLE, FALSE),
+                 (CKA_UNWRAP, TRUE), (CKA_DECRYPT, FALSE), (CKA_SIGN, FALSE), (CKA_ID, key_id(TRANSPORT)),
+                 (CKA_LABEL, TRANSPORT.encode()), (CKA_UNWRAP_TEMPLATE, protect),
+                 (CKA_ALLOWED_MECHANISMS, number(CKM_RSA_AES_KEY_WRAP))])
+        return key
+
+    def unwrap(self, data, transport, name):
+        """Try both key types, the file does not tell which one it holds."""
+        oaep = Oaep(CKM_SHA256, 2, 1, None, 0)
+        wrap = RsaAesWrap(256, C.pointer(oaep))
+        mechanism = Mechanism(CKM_RSA_AES_KEY_WRAP, C.cast(C.pointer(wrap), C.c_void_p), C.sizeof(wrap))
+        for key_type in (CKK_EC, CKK_RSA):
+            array, size = template([
+                (CKA_CLASS, number(CKO_PRIVATE_KEY)), (CKA_KEY_TYPE, number(key_type)), (CKA_TOKEN, TRUE),
+                (CKA_PRIVATE, TRUE), (CKA_SENSITIVE, TRUE), (CKA_EXTRACTABLE, FALSE), (CKA_SIGN, TRUE),
+                (CKA_ID, key_id(name)), (CKA_LABEL, name.encode())])
+            code = self.raw("C_UnwrapKey", self.session, C.byref(mechanism), transport, data, UL(len(data)),
+                            array, size, C.byref(UL()))
+            if code in ERRORS or not code:
+                return self.check("C_UnwrapKey", code)
+        return fail("the file is no private key, is damaged, or was encrypted for another device")
+
+
+def key_id(name):
+    """Key, public key and certificate of one name share this ID."""
+    return hashlib.sha256(name.encode()).digest()[:8]
+
+
+def der(tag, body):
+    size = len(body)
+    length = bytes([size]) if size < 128 else bytes([0x82]) + size.to_bytes(2, "big")
+    return bytes([tag]) + length + body
+
+
+def pem(title, data):
+    text = base64.b64encode(data).decode()
+    lines = "\n".join(text[i:i + 64] for i in range(0, len(text), 64))
+    return f"-----BEGIN {title}-----\n{lines}\n-----END {title}-----\n"
+
+
+def reference(name):
+    uri = f"pkcs11:token={LABEL};object={name};type=private"
+    return pem("PKCS#11 PROVIDER URI", der(0x30, der(0x1A, b"PKCS#11 Provider URI v1.0") + der(0x0C, uri.encode())))
+
+
+def confirm(args, question):
+    if not args.yes and input(f"{question} [y/N] ").strip().lower() not in ("y", "yes"):
+        fail("nothing deleted")
+
+
+def chip_type():
+    with open("/proc/cmdline", encoding="ascii", errors="replace") as file:
+        match = re.search(r"(?:^|\s)(?:[\w.-]+\.)?device_type=(\S+)", file.read())
+    return match[1] if match else "unknown"
+
+
+def note_unlocked():
+    if chip_type() == "HS-FS":
+        print("This chip is not locked, use the key for tests only")
+
+
+def command_status(_):
+    # Do not create or reset a token just to check its state.
+    service = subprocess.run(["systemctl", "is-active", "tee-supplicant"], capture_output=True, text=True)
+    print("tee-supplicant:", service.stdout.strip() or "unknown")
+    chip = chip_type()
+    state = {"HS-FS": "not locked", "HS-SE": "locked"}.get(chip, "lock state unknown")
+    print(f"Chip: {chip} ({state})")
+    mount = os.path.dirname(STORAGE)
+    if not os.path.ismount(mount):
+        fail(f"{mount} is not mounted")
+    total, _, free = shutil.disk_usage(mount)
+    print(f"Storage: {mount}, {free // 1024} KiB free of {total // 1024} KiB")
+    if service.returncode:
+        fail("tee-supplicant is not running, see 'systemctl status tee-supplicant'")
+    token = Token().login(create=False)
+    if token is None:
+        print("Private keys: 0 (token not initialized)")
+        return
+    keys = token.find((CKA_CLASS, number(CKO_PRIVATE_KEY)))
+    count = sum(token.read(k, CKA_LABEL) != TRANSPORT.encode() for k in keys)
+    print(f"Private keys: {count}")
+
+
+def write(path, text):
+    try:
+        with open(path, "w", encoding="ascii") as file:
+            file.write(text)
+    except OSError as error:
+        fail(error)
+
+
+def reserve(path):
+    """Never overwrite a file, it could be the only copy of a private key."""
+    if os.path.lexists(path):
+        fail(f"{path} already exists, move it away or choose another name with -o")
+
+
+def openssl(*args, data=None, tee=False):
+    env = {**os.environ, "OPENSSL_CONF": CONFIG} if tee else os.environ
+    return subprocess.run(["openssl", *args], input=data, capture_output=True, env=env, check=False)
+
+
+def csr_info(data):
+    # ECDSA signatures can differ for the same request. Verify the signature
+    # and compare the signed contents, including public key and extensions.
+    result = openssl("req", "-verify", "-noout", "-text", "-reqopt", "no_sigdump",
+                     "-nameopt", "RFC2253", data=data)
+    # OpenSSL 3.0 prints the verification result to stderr, 3.5 to stdout.
+    lines = (result.stderr + result.stdout).splitlines()
+    if (result.returncode or not result.stdout or not lines
+            or lines[0] != b"Certificate request self-signature verify OK"):
+        return None
+    return result.stdout
+
+
+def reusable(path, data, csr=False):
+    """Only reuse regular files. Never replace an unrelated file or follow a link."""
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return False
+    if stat.S_ISREG(mode):
+        with open(path, "rb") as file:
+            old = file.read(65537)
+        if old == data:
+            return True
+        if (csr and len(old) <= 65536 and old.startswith(b"-----BEGIN CERTIFICATE REQUEST-----")
+                and old.rstrip().endswith(b"-----END CERTIFICATE REQUEST-----")
+                and old.count(b"-----BEGIN ") == 1):
+            info = csr_info(old)
+            if info and info == csr_info(data):
+                return True
+    fail(f"{path} already exists with different content or is not a regular file, move it away or use -o")
+
+
+def save_output(path, data, csr=False):
+    if reusable(path, data, csr):
+        return False
+    # Exclusive creation also protects a file created after the initial check.
+    with open(path, "xb") as file:
+        file.write(data)
+    return True
+
+
+def request(name, subject, path):
+    with tempfile.NamedTemporaryFile("w") as file:
+        file.write(reference(name))
+        file.flush()
+        done = openssl("req", "-new", "-key", file.name, "-subj", subject, tee=True)
+    if done.returncode or not done.stdout:
+        fail(f"cannot create the certificate request: {done.stderr.decode(errors='replace').strip()}")
+    action = "Wrote" if save_output(path, done.stdout, csr=True) else "Reused"
+    return f"{action} {path}, send it to your CA"
+
+
+def store(name, kind, data):
+    """Store a public key or a certificate. pkcs11-tool knows how to take them apart."""
+    with tempfile.NamedTemporaryFile() as file:
+        file.write(data)
+        file.flush()
+        done = subprocess.run(
+            ["pkcs11-tool", "--module", MODULE, "--token-label", LABEL, "--login", "--write-object", file.name,
+             "--type", kind, "--id", key_id(name).hex(), "--label", name], capture_output=True, check=False)
+    if done.returncode:
+        fail(f"cannot store the {kind}: {done.stderr.decode(errors='replace').strip()}")
+
+
+def signs(name, public):
+    """Sign once. With a public key also verify, returns None if the key pair does not match."""
+    with tempfile.TemporaryDirectory() as folder:
+        files = {item: os.path.join(folder, item) for item in ("key", "public", "data", "signature")}
+        write(files["key"], reference(name))
+        write(files["data"], "test\n")
+        done = openssl("dgst", "-sha256", "-sign", files["key"], "-out", files["signature"], files["data"], tee=True)
+        if done.returncode:
+            fail(f"cannot sign: {done.stderr.decode(errors='replace').strip()}")
+        if not public:
+            return True
+        write(files["public"], public.decode())
+        done = openssl("dgst", "-sha256", "-verify", files["public"], "-signature", files["signature"], files["data"])
+        return True if not done.returncode else None
+
+
+def split(data):
+    """tee-encrypt writes the public key and the encrypted key as text, other tools only the latter."""
+    match = re.search(rb"-----BEGIN TEE ENCRYPTED KEY-----(.*?)-----END TEE ENCRYPTED KEY-----", data, re.S)
+    if not match:
+        fail("incomplete encrypted key file")
+    prefix = data[:match.start()].strip()
+    public = openssl("pkey", "-pubin", "-pubout", data=prefix).stdout if prefix else None
+    if prefix and not public:
+        fail("cannot read the public key in the encrypted file")
+    try:
+        return base64.b64decode(b"".join(match[1].split()), validate=True), public
+    except binascii.Error:
+        fail("cannot read the encrypted key")
+
+
+def free_name(token, name):
+    if token.find((CKA_LABEL, name.encode())):
+        fail(f"a key named '{name}' already exists")
+
+
+def command_init(_):
+    if Token().init():
+        print(f"Created the token '{LABEL}'")
+
+
+def command_new(args):
+    path = args.out or f"{args.name}.pem"
+    ref = reference(args.name).encode()
+    reusable(path, ref)
+    if args.subject:
+        # A freshly generated key cannot match a previous CSR.
+        if os.path.abspath(path) == os.path.abspath(f"{args.name}.csr"):
+            fail("the reference file and the certificate request need different paths")
+        if os.path.lexists(f"{args.name}.csr"):
+            fail(f"{args.name}.csr already exists for an earlier key, move it away before creating a new key")
+    token = Token().login()
+    free_name(token, args.name)
+    common = [(CKA_TOKEN, TRUE), (CKA_ID, key_id(args.name)), (CKA_LABEL, args.name.encode())]
+    private = common + [(CKA_PRIVATE, TRUE), (CKA_SENSITIVE, TRUE), (CKA_EXTRACTABLE, FALSE), (CKA_SIGN, TRUE)]
+    public = common + [(CKA_VERIFY, TRUE)]
+    try:
+        if args.type == "ec":
+            token.generate(CKM_EC_KEY_PAIR_GEN, public + [(CKA_EC_PARAMS, P256)], private)
+        else:
+            token.generate(CKM_RSA_KEY_PAIR_GEN,
+                           public + [(CKA_MODULUS_BITS, number(2048)), (CKA_PUBLIC_EXPONENT, b"\1\0\1")], private)
+        if args.subject:
+            message = request(args.name, args.subject, f"{args.name}.csr")
+        save_output(path, ref)
+    except (SystemExit, OSError, KeyboardInterrupt):
+        token.remove(args.name, (CKA_ID, key_id(args.name)))
+        raise
+    print(f"Created key '{args.name}', give {path} to your program")
+    note_unlocked()
+    if args.subject:
+        print(message)
+
+
+def check_public(public):
+    """Allow only the algorithms the device can use for TLS and SHA-256 signatures."""
+    info = openssl("pkey", "-pubin", "-text_pub", "-noout", data=public)
+    if info.returncode:
+        fail("cannot read the public key")
+    lines = info.stdout.splitlines()
+    if any(b"ASN1 OID: " + oid in lines for oid in (b"prime256v1", b"secp384r1", b"secp521r1")):
+        return
+    if (b"Modulus:" in lines and b"PSS" not in info.stdout
+            and re.match(rb"Public-Key: \((2048|3072|4096) bit\)", info.stdout)):
+        return
+    kind = "Ed25519" if b"ED25519" in info.stdout.upper() else "private key type or size"
+    fail(f"unsupported {kind}, use EC P-256/P-384/P-521 or RSA 2048/3072/4096")
+
+
+def decode_input(data):
+    """Read once, never prompt for a password, and validate before writing to OP-TEE."""
+    password = "the private key has a password, remove the password before importing it"
+    if b"-----BEGIN ENCRYPTED PRIVATE KEY-----" in data or b"Proc-Type: 4,ENCRYPTED" in data:
+        fail(password)
+    if b"-----BEGIN TEE ENCRYPTED KEY-----" in data:
+        wrapped, public = split(data)
+        if public:
+            check_public(public)
+        return None, public, wrapped
+    key = openssl("pkey", "-passin", "pass:", "-outform", "DER", data=data)
+    if key.returncode:
+        if any(msg in key.stderr.lower() for msg in (b"bad decrypt", b"cipherfinal error", b"bad password")):
+            fail(password)
+        return None, None, data
+    public = openssl("pkey", "-passin", "pass:", "-pubout", data=data)
+    if public.returncode or not public.stdout:
+        fail("cannot read the public key")
+    check_public(public.stdout)
+    return key.stdout, public.stdout, None
+
+
+def import_plain(name, plain):
+    # Pass only an anonymous memory file to pkcs11-tool.
+    with os.fdopen(os.memfd_create("key"), "wb") as file:
+        file.write(plain)
+        file.flush()
+        fd = file.fileno()
+        done = subprocess.run(
+            ["pkcs11-tool", "--module", MODULE, "--token-label", LABEL, "--login", "--write-object",
+             f"/proc/self/fd/{fd}", "--type", "privkey", "--id", key_id(name).hex(), "--label", name,
+             "--usage-sign"], pass_fds=[fd], capture_output=True, check=False)
+    if done.returncode:
+        fail(f"cannot store the key: {done.stderr.decode(errors='replace').strip()}")
+
+
+def command_import(args):
+    path = args.out or f"{args.name}.pem"
+    ref = reference(args.name).encode()
+    reusable(path, ref)
+    with open(args.file, "rb") as file:
+        plain, public, wrapped = decode_input(file.read())
+    token = Token().login()
+    free_name(token, args.name)
+    if not plain:
+        transport = token.key(TRANSPORT)
+        if transport is None or len(wrapped) < len(token.read(transport, CKA_MODULUS)) + 16:
+            fail("the file is no private key and was not encrypted for this device")
+    try:
+        if plain:
+            import_plain(args.name, plain)
+        else:
+            token.unwrap(wrapped, transport, args.name)
+        if public:
+            encoded = openssl("pkey", "-pubin", "-outform", "DER", data=public)
+            if encoded.returncode or not encoded.stdout:
+                fail("cannot encode the public key")
+            store(args.name, "pubkey", encoded.stdout)
+        if not signs(args.name, public):
+            fail("the public key in the file does not belong to the private key, nothing imported")
+        save_output(path, ref)
+    except (SystemExit, OSError, KeyboardInterrupt):
+        # No object with this label existed before this operation. Also match
+        # our CKA_ID so other objects with the same label are left alone.
+        token.remove(args.name, (CKA_ID, key_id(args.name)))
+        raise
+    print(f"Imported key '{args.name}', give {path} to your program")
+    note_unlocked()
+    if plain:
+        print(f"{args.file} still holds the readable key, delete it with: shred -u {args.file}")
+
+
+def command_transport(args):
+    reserve(args.out)
+    token = Token().login()
+    key = token.transport()
+    parts = b"".join(der(2, (b"\0" if value[0] & 0x80 else b"") + value) for value in (
+        token.read(key, kind).lstrip(b"\0") for kind in (CKA_MODULUS, CKA_PUBLIC_EXPONENT)))
+    algorithm = der(0x30, bytes.fromhex("06092a864886f70d0101010500"))
+    write(args.out, pem("PUBLIC KEY", der(0x30, algorithm + der(3, b"\0" + der(0x30, parts)))))
+    print(f"Wrote {args.out}, encrypt private keys for this device with it")
+
+
+def command_csr(args):
+    path = args.out or f"{args.name}.csr"
+    Token().login().existing(args.name)
+    print(request(args.name, args.subject, path))
+
+
+def command_cert(args):
+    done = openssl("x509", "-in", args.file, "-outform", "DER")
+    if done.returncode:
+        fail(f"{args.file} is no certificate")
+    token = Token().login()
+    token.existing(args.name)
+    token.remove(args.name, (CKA_CLASS, number(CKO_CERTIFICATE)))
+    store(args.name, "cert", done.stdout)
+    print(f"Stored the certificate of '{args.name}'")
+
+
+def command_test(args):
+    Token().login().existing(args.name)
+    if args.cert:
+        public = openssl("x509", "-in", args.cert, "-noout", "-pubkey").stdout or fail(f"{args.cert} is no certificate")
+    else:
+        with tempfile.NamedTemporaryFile("w") as file:
+            file.write(reference(args.name))
+            file.flush()
+            public = openssl("pkey", "-in", file.name, "-pubout", tee=True).stdout
+    if not signs(args.name, public):
+        fail(f"{args.cert} does not belong to the key '{args.name}'" if args.cert else "the signature is wrong")
+    print(f"OK, '{args.name}' signs" + (f" and {args.cert} belongs to it" if args.cert else ""))
+
+
+def command_sign(args):
+    path = args.out or f"{args.file}.sig"
+    if not os.path.isfile(args.file):
+        fail(f"no file {args.file}")
+    Token().login().existing(args.name)
+    with tempfile.NamedTemporaryFile("w") as file:
+        file.write(reference(args.name))
+        file.flush()
+        done = openssl("dgst", "-sha256", "-sign", file.name, "-out", path, args.file, tee=True)
+    if done.returncode:
+        fail(f"cannot sign: {done.stderr.decode(errors='replace').strip()}")
+    print(f"Wrote {path}")
+
+
+def command_list(_):
+    token = Token().login()
+    certificates = {token.read(item, CKA_LABEL) for item in token.find((CKA_CLASS, number(CKO_CERTIFICATE)))}
+    rows = []
+    for key in token.find((CKA_CLASS, number(CKO_PRIVATE_KEY))):
+        name = token.read(key, CKA_LABEL)
+        if name == TRANSPORT.encode():
+            continue
+        if int.from_bytes(token.read(key, CKA_KEY_TYPE), "little") == CKK_RSA:
+            kind = f"RSA-{len(token.read(key, CKA_MODULUS)) * 8}"
+        else:
+            kind = CURVES.get(token.read(key, CKA_EC_PARAMS), "EC")
+        origin = "created here" if token.read(key, CKA_LOCAL) == TRUE else "imported"
+        rows.append((name.decode(errors="replace"), kind, origin, "certificate" if name in certificates else ""))
+    for row in sorted(rows):
+        print("{:<24}{:<10}{:<14}{}".format(*row).rstrip())
+    if not rows:
+        print("No keys")
+
+
+def command_delete(args):
+    token = Token().login()
+    token.existing(args.name)
+    confirm(args, f"Delete the key '{args.name}'? It cannot be restored.")
+    token.remove(args.name)
+    print(f"Deleted key '{args.name}'")
+
+
+def command_reset(args):
+    """Works without OP-TEE, also for a storage that it cannot open."""
+    if os.geteuid():
+        fail("run it with sudo")
+    if not os.path.ismount(os.path.dirname(STORAGE)):
+        fail(f"{os.path.dirname(STORAGE)} is not mounted")
+    confirm(args, "Erase all private keys in this device? They cannot be restored.")
+    subprocess.run(["systemctl", "stop", "tee-supplicant"], check=True)
+    shutil.rmtree(STORAGE, ignore_errors=True)
+    os.sync()
+    subprocess.run(["fstrim", os.path.dirname(STORAGE)], capture_output=True, check=False)
+    if os.path.exists(STORAGE):
+        fail(f"cannot erase {STORAGE}")
+    # OP-TEE still has the old keys in its memory until then.
+    print("Erased all keys. Restart the device now: sudo reboot")
+
+
+def key_name(text):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", text) or text == TRANSPORT:
+        raise argparse.ArgumentTypeError("use letters, digits, '.', '_' and '-'")
+    return text
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="tee-key", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     usage="tee-key COMMAND ...")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND", help=argparse.SUPPRESS)
+
+    def add(name, function, *arguments):
+        command = commands.add_parser(name)
+        command.set_defaults(run=function)
+        for argument, options in arguments:
+            command.add_argument(*argument.split(), **options)
+
+    name = ("name", {"type": key_name})
+    out = ("-o --out", {"help": "output file"})
+    add("status", command_status)
+    add("init", command_init)
+    add("new", command_new, name, ("subject", {"nargs": "?"}), out,
+        ("--type", {"choices": ("ec", "rsa"), "default": "ec", "help": "ec: P-256 (default), rsa: 2048 bit"}))
+    add("import", command_import, name, ("file", {}), out)
+    add("csr", command_csr, name, ("subject", {}), out)
+    add("cert", command_cert, name, ("file", {}))
+    add("test", command_test, name, ("cert", {"nargs": "?"}))
+    add("sign", command_sign, name, ("file", {}), out)
+    add("list", command_list)
+    add("delete", command_delete, name, ("-y --yes", {"action": "store_true", "help": "do not ask"}))
+    add("reset", command_reset, ("-y --yes", {"action": "store_true", "help": "do not ask"}))
+    add("transport", command_transport, ("-o --out", {"default": "transport.pem", "help": "output file"}))
+    args = parser.parse_args(sys.argv[1:] or ["--help"])
+    try:
+        if args.command in {"new", "import", "cert", "delete", "transport", "init", "csr"}:
+            # Serialize tee-key writers from the name check through any rollback.
+            if not os.access("/dev/tee0", os.R_OK | os.W_OK):
+                fail("cannot use OP-TEE, only root and the group tee can")
+            with open("/dev/tee0", "rb", buffering=0) as device:
+                fcntl.flock(device, fcntl.LOCK_EX)
+                args.run(args)
+        else:
+            args.run(args)
+    except OSError as error:
+        fail(error)
+    except KeyboardInterrupt:
+        fail("interrupted")
+
+
+if __name__ == "__main__":
+    main()

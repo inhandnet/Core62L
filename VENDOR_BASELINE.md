@@ -20,6 +20,23 @@ license must be checked separately before any root filesystem inclusion.
 The source-built OP-TEE component has not been demonstrated equivalent to
 the original prebuilt BL32. See [notices](THIRD-PARTY-NOTICES.md).
 
+## OP-TEE device keys
+
+[build-optee.sh](scripts/build-optee.sh) embeds the PKCS#11 trusted application
+in BL32 and disables loading additional TAs from Linux or secure storage. The
+core and the PKCS#11 TA each have a 256 KiB heap. The local OP-TEE changes
+cover EC and RSA key import, signing, handling of unavailable token objects
+and storage errors. A missing or unreadable index with existing objects must
+not trigger automatic initialization of an empty store.
+
+The eMMC A/B root filesystem includes the OP-TEE client, OpenSC, a
+[patched OpenSSL provider](filesystem/pkcs11-provider) and `tee-key`.
+The Linux service `tee-supplicant` requires a mounted `/persist` and stores
+device-bound encrypted objects in `/persist/tee` using the REE filesystem.
+This configuration does not provide RPMB rollback protection. Formatting
+`/userdata` preserves the objects. Replacing or erasing `/persist` can lose
+them. The standalone SD development image lacks this A/B user-space setup.
+
 ## Memory and storage
 
 For this AM62L31 board BL1 initializes DDR before the device tree is used.

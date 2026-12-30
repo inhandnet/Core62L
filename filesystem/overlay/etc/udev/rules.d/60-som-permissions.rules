@@ -2,3 +2,5 @@
 SUBSYSTEM=="gpio", KERNEL=="gpiochip*", GROUP="gpio", MODE="0660"
 SUBSYSTEM=="i2c-dev", GROUP="i2c", MODE="0660"
 SUBSYSTEM=="spidev", GROUP="spi", MODE="0660"
+# PKCS#11 clients use /dev/tee0. /dev/teepriv0 stays with root for tee-supplicant.
+SUBSYSTEM=="tee", KERNEL=="tee[0-9]*", GROUP="tee", MODE="0660"

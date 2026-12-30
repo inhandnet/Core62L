@@ -491,6 +491,9 @@ enum pkcs11_rc load_persistent_object_attributes(struct pkcs11_object *obj)
 					       TEE_DATA_FLAG_ACCESS_READ, &hdl);
 		if (res) {
 			EMSG("OpenPersistent failed %#"PRIx32, res);
+			if (res == TEE_ERROR_ITEM_NOT_FOUND ||
+			    res == TEE_ERROR_CORRUPT_OBJECT)
+				return PKCS11_RV_NOT_FOUND;
 			return tee2pkcs_error(res);
 		}
 	}
@@ -520,6 +523,12 @@ enum pkcs11_rc load_persistent_object_attributes(struct pkcs11_object *obj)
 		rc = tee2pkcs_error(res);
 		EMSG("Read %zu bytes, failed %#"PRIx32,
 		     read_bytes, res);
+		if (res == TEE_ERROR_CORRUPT_OBJECT) {
+			/* The TEE core removed the file and closed the handle */
+			obj->attribs_hdl = TEE_HANDLE_NULL;
+			hdl = TEE_HANDLE_NULL;
+			rc = PKCS11_RV_NOT_FOUND;
+		}
 		goto out;
 	}
 	if (read_bytes != info.dataSize) {
