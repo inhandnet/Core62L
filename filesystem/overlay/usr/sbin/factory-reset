@@ -1,0 +1,75 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Request a one-shot reset. Only the signed initramfs may format userdata.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+. /usr/lib/som-ota/lib.sh
+
+fail() { echo "factory-reset: $*" >&2; exit 1; }
+rauc_idle() {
+	local state
+	state="$(busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation)" &&
+		[ "$state" = 's "idle"' ]
+}
+
+if [ "$#" != 0 ]; then
+	echo 'usage: sudo somctl factory-reset'
+	[ "$#" = 1 ] && [ "$1" = --help ] && exit 0
+	exit 2
+fi
+[ "$(id -u)" = 0 ] || fail "run it with sudo"
+[ "$(cmdline_arg som.bootdev)" = mmc0 ] && [ -z "$(cmdline_arg som.bootctl)" ] &&
+	[ ! -s /run/som/degraded ] && [ -f /var/lib/som-enroll/ready ] ||
+	fail "requires a healthy, enrolled eMMC system"
+slot="$(cmdline_arg rauc.slot)"
+case "$slot" in A|B) ;; *) fail "invalid boot slot" ;; esac
+
+printf '%s\n' 'All data in /userdata will be erased, including accounts, settings, installed software and Docker data.'
+printf 'Firmware, /persist and /audit will be kept. Reboot and continue? [y/N] '
+answer=
+read -r answer || answer=
+case "$answer" in y|Y|yes|YES) ;; *) echo 'Aborted.'; exit 1 ;; esac
+
+# Check the running slot and mounts after the operator has answered.
+exec 9>/run/som/factory-reset.lock
+flock -n 9 || fail "another request is in progress"
+[ "$(env_get BOOT_ACTIVE)" = "$slot" ] && slot_confirmed "$slot" &&
+	[ "$(env_get EFUSE_REQ)" = 0 ] && [ ! -e "$OTA_PENDING" ] ||
+	fail "requires a confirmed active slot with no pending operation"
+rauc_idle || fail "cannot confirm that the updater is idle"
+for name in userdata persist audit; do
+	dev="$(part "$name")" && [ "$(findmnt -rn -M "/$name" -o SOURCE,FSTYPE)" = "$dev ext4" ] ||
+		fail "unexpected mount for /$name"
+done
+dev="$(part userdata)"
+[ "$dev" = /dev/mmcblk0p8 ] || fail "unexpected userdata partition"
+uuid="$(blkid -p -s UUID -o value "$dev")" && [ -n "$uuid" ] || fail "cannot identify userdata"
+
+# Never publish a partial request. A failed reboot must not arm a later boot.
+request=/persist/.som-factory-reset
+[ ! -e "$request" ] && [ ! -L "$request" ] || fail "a request already exists"
+umask 077
+tmp="$(mktemp "$request.XXXXXX")"
+cancel() {
+	if [ -e "$tmp" ]; then
+		rm -- "$tmp"
+	elif rm -- "$request" && sync -f /persist; then
+		audit_log factory-reset result=cancelled
+		echo 'factory-reset: request cancelled' >&2
+	else
+		echo 'factory-reset: request may still be pending, check before rebooting' >&2
+	fi
+}
+trap cancel EXIT
+trap 'exit 1' HUP INT TERM
+printf '%s %s %s\n' "$slot" "$dev" "$uuid" > "$tmp"
+sync "$tmp"
+mv -T "$tmp" "$request"
+sync -f /persist
+# Once published, pre-install refuses new updates. Check for a concurrent one.
+rauc_idle && [ ! -e "$OTA_PENDING" ] || fail "an update may be in progress"
+audit_log factory-reset-request "slot=$slot"
+echo 'Factory reset requested. Rebooting now.'
+systemctl reboot || fail "cannot reboot"
+trap - EXIT HUP INT TERM

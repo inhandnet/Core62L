@@ -168,6 +168,7 @@ class Local(unittest.TestCase):
             t=(S/name).read_text()
             for a,b in (("/usr/lib/som-ota/",str(d)+"/"),("/proc/cmdline",str(d/"cmdline")),
                         ("/sys/class/rtc/rtc0",str(d/"rtc0")),
+                        ("/persist/.som-factory-reset",str(d/"reset-request")),
                         ("/proc/mounts",str(d/"mounts")),("/run/som",str(d/"run/som")),
                         ("=/audit/","="+str(d/"audit")+"/"),("chmod 0700 /audit",":"),
                         ("sync /audit",":"),("/var/lib/som-enroll/ready",str(d/"ready")),
@@ -227,6 +228,16 @@ class Local(unittest.TestCase):
         self.invoke("backend","set-state","B","bad")
         self.invoke("audit-boot")
         self.assertIn("ota-rollback from=B to=A",(self.d/"audit/som.log").read_text())
+    def test_reset_excludes_install_and_records_outcome(self):
+        (self.d/"manifest.raucm").write_text("[update]\ncompatible=Core62L\nversion=V1.1.1\n")
+        (self.d/"reset-request").touch()
+        self.invoke("pre-install",rc=1)
+        self.assertIn("ota-reject reason=factory-reset",(self.d/"audit/som.log").read_text())
+        (self.d/"reset-request").unlink()
+        for result in ("done","failed"):
+            (self.d/"run/som/factory-reset").write_text(result+"\n")
+            self.invoke("audit-boot")
+            self.assertIn("factory-reset result="+result,(self.d/"audit/som.log").read_text())
     def test_fit_transition_refused_before_mount(self):
         (self.d/"manifest.raucm").write_text("[update]\ncompatible=Core62L\nversion=V1.1.1\n")
         (self.d/"run/som/layers/security/etc/som/fit.sha256").write_text("a"*64+"\n")

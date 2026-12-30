@@ -32,6 +32,9 @@ gpt="$(cmdline_arg som.gpt)"
 [ -z "$gpt" ] || audit_log gpt "action=$gpt" "medium=$dev"
 [ "$(cmdline_arg som.bootctl)" != fallback ] || audit_log bootctl-fallback "slot=$slot" "medium=$dev"
 audit_log boot "slot=$slot" "version=$(system_version)"
+if [ -s /run/som/factory-reset ]; then
+	audit_log factory-reset "result=$(cat /run/som/factory-reset)"
+fi
 [ ! -s /run/som/degraded ] || audit_log degraded "reason=\"$(head -n 1 /run/som/degraded)\""
 
 # dm-verity keeps the corruption flag (C) in its status; udev could not audit

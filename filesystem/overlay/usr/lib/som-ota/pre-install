@@ -34,6 +34,7 @@ bundle="${RAUC_BUNDLE_MOUNT_POINT:?}"
 version="$(awk '/^\[/ { s = $0; next } s == "[update]" && /^version=/ { sub(/^version=/, ""); print; exit }' \
 	"$bundle/manifest.raucm")"
 [ -n "$(version_key "$version")" ] || reject "bad version" ota-reject reason=version
+[ ! -e /persist/.som-factory-reset ] || reject "factory reset pending" ota-reject reason=factory-reset
 [ ! -s /run/som/degraded ] || reject "degraded" ota-reject reason=degraded
 compatible="$(sed -n 's/^compatible=//p' "$bundle/manifest.raucm")"
 [ "$compatible" = Core62L ] && [ "$(ota_setting OTA_COMPATIBLE)" = Core62L ] ||
