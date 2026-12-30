@@ -43,11 +43,13 @@
   - [7.2 网络与状态命令](#72-网络与状态命令)
   - [7.3 启动日志说明](#73-启动日志说明)
 - [8. 系统升级](#8-系统升级)
+  - [8.1 恢复出厂](#81-恢复出厂)
 - [9. 安全配置](#9-安全配置)
   - [9.1 安全策略](#91-安全策略)
   - [9.2 签名密钥](#92-签名密钥)
   - [9.3 更换存量设备的密钥](#93-更换存量设备的密钥)
   - [9.4 工厂锁定](#94-工厂锁定)
+  - [9.5 使用 OP-TEE 存储设备私钥和证书](#95-使用-op-tee-存储设备私钥和证书)
 - [10. 硬件参考](#10-硬件参考)
 - [11. 独立 SD 开发镜像](#11-独立-sd-开发镜像)
   - [11.1 编译组件](#111-编译组件)
@@ -70,7 +72,7 @@ Core62L-EVK 套件由 Core62L 核心板和 Core62L-EVM 开发底板组成。本 
 - **Linux 内核**：TI Linux RT 6.18.38 和 Core62L 设备树
 - **根文件系统**：Debian 13（arm64），支持 Wi-Fi、蓝牙、蜂窝网络、CAN、GPIO 和 Docker
 - **固件镜像**：SD 安装盘、eMMC 镜像和签名的 A/B 升级包
-- **安全功能**：启动链签名、dm-verity、可配置的登录策略和审计日志
+- **安全功能**：启动链签名、dm-verity、OP-TEE 设备私钥、可配置的登录策略和审计日志
 
 ### 1.2 目录结构
 
@@ -95,10 +97,10 @@ Core62L/
 
 | 项目 | 版本 | 查看位置 |
 | --- | --- | --- |
-| 固件 | `V1.0.0` | 文件名、`/etc/som-release` 或 `sudo somctl status` |
-| U-Boot | `2026.01-core62l-1.0.0` | 串口最先输出的几行 |
+| 固件 | `V1.0.2-dev17` | 文件名、`/etc/som-release` 或 `sudo somctl status` |
+| U-Boot | `2026.01-core62l-1.0.14` | 串口最先输出的几行 |
 
-`VER` 设置固件版本。`LOADER_VERSION` 设置 U-Boot 版本后缀，默认为 `1.0.0`。本地测试构建可加 `-devN` 后缀，例如 `V1.0.0-dev1`。
+`VER` 设置固件版本。`LOADER_VERSION` 设置 U-Boot 版本后缀，默认为 `1.0.14`。以下示例使用带 `-devN` 后缀的本地开发构建。
 
 ---
 
@@ -177,6 +179,8 @@ sudo bash filesystem/debian/build.sh "$HOME/som-inputs/new-base.tar.zst"
 ```
 
 Debian 软件包会更新，新压缩包的摘要也会变化。更新 `base.sha256` 前，请检查其中的账号、权限、固件和许可证。不要只为通过校验而修改摘要。
+
+A/B 构建还会校验随源码提供的 [OpenSSL PKCS#11 插件](filesystem/pkcs11-provider)。常规构建无需重编插件。
 
 ---
 
@@ -298,7 +302,7 @@ bash scripts/check-components.sh "$OUT"
 
 ### 5.1 构建固件
 
-SDK 默认使用 TI 公开的 `custMpk` 开发密钥签名。未设置 `KEYS` 时，启动链、FIT 镜像和 RAUC 都使用该密钥。OP-TEE 可信应用使用独立密钥。开发密钥目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`。
+SDK 默认使用 TI 公开的 `custMpk` 开发密钥签名。未设置 `KEYS` 时，启动链、FIT 镜像和 RAUC 都使用该密钥。构建 OP-TEE 时需提供独立的可信应用公钥。内置的 PKCS#11 应用随 BL32 一起由启动链验证。开发密钥目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`。
 
 > **安全说明：** TI 开发私钥是公开的，无法证明固件由谁构建。默认镜像用于评估和开发。产品出货前，请按[第 9.2 节](#92-签名密钥)换成自己的密钥。禁止将 TI 密钥用于生产或烧写 eFuse。
 
@@ -310,7 +314,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export RAUC="$PWD/out/rauc/bin/rauc"
 unset BASE KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
 export OUT="$HOME/som-build-01"
-export VER=V1.0.0 JOBS=4
+export VER=V1.0.2-dev17 JOBS=4
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
 ```
@@ -373,7 +377,7 @@ sync
 eMMC 为空，或板上启动器不检查 SD 卡时，使用本方法。步骤仅适用于默认从 eMMC 启动、J10 为 2×20 排针的 Core62L-EVM V1.0。若底板不同，请先核对对应资料。
 
 1. 完全断电。从 J10 的 1、2 脚一端数，在第 15 对（**29–30 脚**）插上跳帽，将 BOOTMODE[9] 置 1。其他跳线保持不变。
-2. 插卡上电，确认 U-Boot 版本为 `1.0.0`，并出现以下内容：
+2. 插卡上电，确认 U-Boot 版本为 `1.0.14`，并出现以下内容：
 
    ```
    Trying to boot from MMC2
@@ -407,7 +411,7 @@ eMMC 布局由 [layout.toml](layout/layout.toml) 定义：
 | `boot_b` | 432 MiB | 32 MiB | B 槽签名 FIT |
 | `rootfs_b` | 464 MiB | 384 MiB | B 槽只读 EROFS 和 dm-verity 数据 |
 | `audit` | 848 MiB | 32 MiB | 审计日志 |
-| `persist` | 880 MiB | 32 MiB | 持久化系统数据 |
+| `persist` | 880 MiB | 32 MiB | 持久化系统数据和 OP-TEE 密文 |
 | `userdata` | 912 MiB | 剩余空间 | 可写系统层和用户数据 |
 
 初始镜像的分区表只有 `loader`，U-Boot 会在首次启动时添加其他分区。A 槽初始为已确认系统，B 槽为空。
@@ -478,7 +482,7 @@ U-Boot 已关闭网络功能。它从 eMMC 的 boot0 或 boot1 读取序列号�
 系统升级使用 [RAUC](https://rauc.io/)。`rauc install` 将升级包写入非活动槽，单独重启后启用新版本：
 
 ```bash
-sudo rauc install /path/to/Core62L-V1.0.1.raucb
+sudo rauc install /path/to/Core62L-V1.0.2-dev17.raucb
 sudo reboot
 ```
 
@@ -494,7 +498,27 @@ sudo rauc status
 
 - 默认策略禁止安装比当前运行版本更旧的固件，SDFLASH 不受此限制。
 - 旧的独立 SD 系统不能直接安装 `.raucb` 文件。
-- 只有升级包中的 `LOADER_VERSION` 更高时，才会更新共享启动器。
+- 签名密钥相同时，只有升级包中的 `LOADER_VERSION` 更高才会更新共享启动器。
+
+旧版系统升级到支持 OP-TEE 私钥的版本时，请沿用原签名信任链并提高启动器版本。PKCS#11 可信应用内置在 BL32 中。先用新 `OUT` 完整构建，再使用 `images` 模式。
+
+### 8.1 恢复出厂
+
+仅适用于同时包含重置命令和配套 initramfs 的 eMMC A/B 固件。已发布的 V1.0.1 没有此功能。可在板上执行 `sudo somctl factory-reset --help` 查看用法，这条命令不会申请重置。
+
+> **数据会丢失。** 请先将需要的文件备份到板外，拔掉 SDFLASH 卡。恢复出厂会重新格式化 `/userdata`，清除本地账户、网络配置、SSH 主机密钥、后装软件、Docker 数据和系统可写层的其他改动。A/B 两槽的固件、`/persist` 和 `/audit` 保留。该操作无法保证安全擦除整机数据。
+
+等当前槽确认成功、升级结束后，用管理员账户登录设备，执行以下命令申请重置。
+
+```bash
+sudo somctl factory-reset
+```
+
+直接回车取消。输入 `y` 确认后立即重启。系统核对槽位和原文件系统 UUID，清除本次请求标记后再格式化分区。设置完成前请保持供电。如果启动异常，请先确认 `/persist` 已挂载且 `/persist/.som-factory-reset` 不存在，再写入新数据。残留的请求可能在下次启动时触发重置。
+
+按[首次登录](#71-首次登录)在可信网络或串口上重新登录。原来的 `sysconfig.txt` 通常已删除，系统将使用默认账户 `debian`，首次登录须修改初始密码。重新连接 SSH 前，先通过串口核对新的主机指纹。执行 `sudo somctl audit`，查看本次启动是否有 `factory-reset result=done`。只有请求记录无法确认重置成功。`cancelled` 表示请求已撤销。如果看到 `failed`，请先检查分区和审计日志。
+
+**恢复出厂不会注销设备身份。** 重新设置的首个账户会加入 `tee` 组，仍可调用原有 [OP-TEE 设备私钥](#95-使用-op-tee-存储设备私钥和证书)签名。设备转交或退役前，请在平台吊销设备凭证，并按规程另行清理留存的密钥。
 
 ---
 
@@ -548,6 +572,124 @@ python3 -IB scripts/sdk-security.py check --keys "$KEYS"
 标准构建关闭工厂锁定。启用时需要单独审批、专用的完整构建、非测试密钥和外部 `FACTORY_RECORD`。
 
 > **警告：** 设备锁定不可逆。请先在专用硬件上验证供电、复位、器件类型和恢复方法。
+
+### 9.5 使用 OP-TEE 存储设备私钥和证书
+
+本节使用本分支的 eMMC A/B 开发固件。已发布的 V1.0.1 和独立 SD 开发镜像不提供这套命令。先用测试身份在可信网络验证双向 TLS。芯片未锁定时仅用测试密钥。
+
+```text
+Linux 应用 (curl)
+  ├─ ca.crt          → 验证服务器证书
+  ├─ 设备证书 URI    → OpenSSL 读取 OP-TEE 中的设备证书，发给服务器
+  └─ client-01.pem   → OpenSSL → PKCS#11 → OP-TEE 用私钥签名，返回签名
+                                            └─ tee-supplicant 将密文保存在 /persist/tee
+```
+
+`client-01.pem` 只保存私钥引用，复制它无法备份私钥。`/persist/tee` 的密文与设备绑定。**只给可信账户授权。** `root` 和 `tee` 组成员都能调用已有的设备私钥签名、管理存储对象。加入该组后可使用令牌上的全部密钥。
+
+**开始前，在板上以 `debian` 登录并检查权限。** 全新安装时，首次设置创建的账户会加入 `tee` 组。旧系统 OTA 升级会保留原账户，该账户可能尚未加入。
+
+```bash
+getent group tee
+id -nG
+```
+
+- `getent` 没有输出，说明找不到该组。请先停下，由管理员在板上执行 `sudo systemctl status tee-supplicant --no-pager`、`findmnt /persist` 和 `ls -l /dev/tee0`，确认固件和启动器支持 OP-TEE。解决服务或安装问题后再继续，不要放宽设备节点权限。
+- `id -nG` 已列出 `tee` 时跳过授权。若组存在但当前会话中缺少它，再查 `id -nG debian`。若已列出 `tee`，退出后重新登录即可。
+- 只有账户尚未入组且已获准使用全部设备密钥时，才由管理员在板上执行下一条命令。
+
+```bash
+sudo usermod -aG tee debian
+```
+
+退出原会话，以 `debian` 重新登录。确认 `id -nG` 已列出 `tee`，且 `tee-key status` 显示 `tee-supplicant: active` 后再传输私钥。
+
+**1. 电脑窗口 1，普通账户。** 安装 OpenSSL 3 和 OpenSSH 客户端。将 [filesystem/tee-examples](filesystem/tee-examples) 的脚本复制到只有自己能访问的空目录，在该目录运行下列一条命令。把本节中的 `192.0.2.1` 换成电脑地址，`192.0.2.2` 换成板子地址。
+
+Linux 终端
+
+```bash
+bash test-server.sh 192.0.2.1
+```
+
+Windows 命令提示符（可用 Git for Windows 自带的 OpenSSL）
+
+```bat
+test-server.bat 192.0.2.1
+```
+
+看到 `Waiting for the device` 后保持窗口打开，允许板子连接 TCP 8443。脚本会在 `certs` 中生成测试证书。`ca.key` 和 `server.key` 只留在电脑。
+
+**2. 电脑窗口 2，普通账户，同一目录。** Windows 命令提示符与 Linux 终端相同。传输私钥前先核对 SSH 主机指纹并检查板子。
+
+```bash
+ssh debian@192.0.2.2 "tee-key status && tee-key list"
+```
+
+确认服务显示 `active`，密钥列表中没有 `client-01`。只在首次使用时传输测试身份。逐行执行，失败就停下。
+
+```bash
+ssh debian@192.0.2.2 "mkdir -m 700 tee-demo /dev/shm/tee-demo"
+scp certs/device.key debian@192.0.2.2:/dev/shm/tee-demo/
+scp certs/device.crt certs/ca.crt update-cert.sh debian@192.0.2.2:tee-demo/
+ssh debian@192.0.2.2
+```
+
+**3. 板子，`debian` 账户。** 明文私钥暂存在 `/dev/shm`。导入后删除板上临时副本，再验证配对并写入单张设备证书。电脑仍保留测试私钥。导入支持无密码 PEM 或 DER，类型为 EC P-256、P-384、P-521 或 RSA 2048、3072、4096。
+
+```bash
+cd ~/tee-demo &&
+tee-key import client-01 /dev/shm/tee-demo/device.key &&
+shred -u /dev/shm/tee-demo/device.key &&
+tee-key test client-01 device.crt &&
+tee-key cert client-01 device.crt &&
+tee-key list
+```
+
+`client-01` 行末应出现 `certificate`。如果导入失败，请清理刚上传到 `/dev/shm/tee-demo` 的明文副本。已有同名私钥时不要重复导入。如果仅缺少证书，核实身份后在 `~/tee-demo` 执行 `tee-key test client-01 device.crt && tee-key cert client-01 device.crt`。
+
+**4. 板子，`debian` 账户。** 从 OP-TEE 读取证书，交给 curl 完成双向认证。本版 curl 的 `--cert` 不能直接接收证书 URI。若升级后旧的 OpenSSL 配置仍生效，先在当前终端执行 `export OPENSSL_CONF=/etc/ssl/openssl-tee.cnf`。
+
+```bash
+cd ~/tee-demo && openssl x509 -in 'pkcs11:token=device;object=client-01;type=cert' |
+  curl -sS --cacert ca.crt --cert /dev/stdin --key client-01.pem \
+  -o /dev/null -w '%{http_code}\n' https://192.0.2.1:8443/
+```
+
+应返回 `200`。在板上同一终端再试一次，这次不带客户端证书和私钥。
+
+```bash
+curl -sS --cacert ca.crt -o /dev/null -w '%{http_code}\n' https://192.0.2.1:8443/
+```
+
+服务器应拒绝连接，提示 `certificate required`。电脑窗口 1 按 Ctrl+C 停止服务。下次用原目录启动服务器，再做第 4 步。每台板子用独立的测试目录和身份。
+
+**可选的 C 客户端。** 保持测试服务器运行，已停止时在原目录重新启动。板上默认没有编译器。请在装有 GCC、`libcurl4-openssl-dev` 和 `libssl-dev` 的 Debian 13 arm64 开发机上，以普通账户进入 [filesystem/tee-examples](filesystem/tee-examples) 后编译并传输。
+
+```bash
+gcc -Wall -O2 https-tee.c -o https-tee -lcurl -lcrypto &&
+scp https-tee debian@192.0.2.2:tee-demo/
+```
+
+板上以 `debian` 执行，四个参数依次为 HTTPS 地址、验证服务器的 CA、设备密钥名、私钥引用文件。
+
+```bash
+cd ~/tee-demo && ./https-tee https://192.0.2.1:8443/ ca.crt client-01 client-01.pem
+```
+
+[https-tee.c](filesystem/tee-examples/https-tee.c) 按 URI 从 OP-TEE 读取设备证书，在内存中交给 libcurl，通过 `client-01.pem` 调用私钥签名。成功时先显示 `OP-TEE certificate: client-01`，再显示 `HTTP 200`。
+
+**换证。** 在板上以 `debian` 进入 `~/tee-demo`。先核实新证书的设备身份和平台授权。将新签发的单张 PEM 设备证书保存为 `new.crt`。本例的 `ca.crt` 同时签发了客户端和服务器证书，实际部署应给脚本传入受信任的客户端 CA。
+
+```bash
+bash update-cert.sh client-01 new.crt ca.crt device.crt
+```
+
+脚本检查信任链、有效期、用途、私钥配对及旧证书一致性，备份为 `device.crt.bak`，写入后按 URI 读回比对，再更新 `device.crt`。重载应用并重新验证连接。`tee-key cert` 本身先删除旧证书再写入，不检查配对。中途失败时保留备份并核对两处证书。
+
+**其他方式。** 在板上用 `tee-key new client-02 /CN=device-02` 直接生成私钥和签名请求，续签用 `tee-key csr client-02 /CN=device-02 -o renew.csr`。需要加密导入时，在板上用 `tee-key transport` 导出传输公钥，核对后转到 Linux 电脑，用 `bash tee-encrypt transport.pem certs/device.key device.enc` 加密，再将 `device.enc` 传到原板作为 `import` 的输入。用 `tee-key` 查看全部命令。
+
+[恢复出厂](#81-恢复出厂)保留已存入 OP-TEE 的密钥和证书。继续使用原身份时，请恢复引用文件、CA 和应用配置。转交设备前须在业务平台吊销原身份。`tee-key reset` 会清空整套安全存储，无法撤销。
 
 ---
 

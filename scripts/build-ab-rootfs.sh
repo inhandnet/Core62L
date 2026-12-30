@@ -31,9 +31,11 @@ done
 sed -i 's|^ENV_PATH[[:space:]].*|ENV_PATH\tPATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin|' "$root/etc/login.defs"
 grep -q '^ENV_PATH.*:/usr/sbin' "$root/etc/login.defs" || die 'user PATH not updated'
 # Groups for the udev rules. The first user joins them during enrollment.
-for group in gpio i2c spi; do
+for group in gpio i2c spi tee; do
     grep -q "^$group:" "$root/etc/group" || groupadd -R "$root" -r "$group"
 done
+# OP-TEE logins by group are checked by the kernel, also for root.
+usermod -R "$root" -aG tee root
 # Do not inherit the base archive builder's hostname.
 printf 'core62l\n' > "$root/etc/hostname"
 sed -i -E '/^127\.0\.1\.1[[:space:]]/d' "$root/etc/hosts"
@@ -47,6 +49,9 @@ for layer in rootfs/enroll filesystem/overlay "$MODS/usr"; do
     tar -C "$layer" --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' -cf - . |
         tar -C "$dest" --no-overwrite-dir -xpf -
 done
+# Programs that use the OpenSSL of the system can use keys in OP-TEE without a setting.
+{ printf '\n# Private keys in OP-TEE, see openssl-tee.cnf\n'; sed '1,/^\.include/d' "$root/etc/ssl/openssl-tee.cnf"; } >> "$root/etc/ssl/openssl.cnf"
+grep -q '^pkcs11 = pkcs11_sect' "$root/etc/ssl/openssl.cnf" || die 'OpenSSL does not use OP-TEE'
 install -D -m644 layout/bootctl-default.env "$root/usr/lib/som-ota/bootctl-default.env"
 install -D -m644 rootfs/board/etc/systemd/system.conf.d/60-som-watchdog.conf "$root/etc/systemd/system.conf.d/60-som-watchdog.conf"
 mkdir -p "$root"/{boot/firmware,userdata,persist,audit,etc/rauc}
@@ -89,9 +94,14 @@ diff -u filesystem/debian/enabled-units.list "$WORK/units" ||
     die 'enabled units differ from filesystem/debian/enabled-units.list'
 for file in usr/lib/firmware/{rtw88/rtw8821c_fw.bin,rtl_bt/rtl8821cs_{fw,config}.bin} \
             usr/bin/{rauc,mmcli,nmcli,bluetoothctl,fw_printenv,python3,ssh-keygen} \
-            usr/sbin/{sshd,pppd,dmsetup,somctl} usr/lib/aarch64-linux-gnu/security/{pam_faillock,pam_pwquality}.so; do
+            usr/bin/{tee-key,openssl,pkcs11-tool,socat} usr/sbin/tee-supplicant \
+            usr/lib/aarch64-linux-gnu/libckteec.so.0 usr/lib/systemd/system/tee-proxy@.service \
+            usr/lib/systemd/system/tee-supplicant.service.d/50-som.conf \
+            usr/sbin/{sshd,pppd,dmsetup,somctl,factory-reset} usr/lib/aarch64-linux-gnu/security/{pam_faillock,pam_pwquality}.so; do
     test -s "$root/$file" || die "missing $file"
 done
+# This provider is an overlay binary, outside the pinned Debian archive.
+(cd "$root" && sha256sum -c -) < filesystem/pkcs11-provider/SHA256SUMS
 for ko in rtw88_8821cs btrtl hci_uart option usb_wwan ppp_generic ppp_async qmi_wwan cdc_mbim cdc-wdm; do
     test -n "$(find "$root/usr/lib/modules" -name "$ko.ko" -print -quit)" || die "missing module $ko"
 done

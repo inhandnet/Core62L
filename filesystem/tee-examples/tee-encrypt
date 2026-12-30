@@ -1,0 +1,14 @@
+#!/bin/bash
+# Encrypt a private key on the computer. Only the device that wrote transport.pem can import it. Needs OpenSSL 3.
+# usage: bash tee-encrypt transport.pem KEY_FILE OUTPUT_FILE
+[ $# = 3 ] || { sed -n 3p "$0" | cut -c3-; exit 2; }
+set -euo pipefail; umask 077; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+openssl pkcs8 -topk8 -nocrypt -in "$2" -outform DER -out $T/key.der
+openssl rand -out $T/aes 32
+openssl pkeyutl -encrypt -pubin -inkey "$1" -in $T/aes -out $T/aes.enc \
+  -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256
+openssl enc -id-aes256-wrap-pad -K $(od -An -v -tx1 $T/aes | tr -d ' \n') -iv A65959A6 \
+  -in $T/key.der -out $T/key.enc
+{ openssl pkey -in "$2" -pubout; echo "-----BEGIN TEE ENCRYPTED KEY-----"
+  cat $T/aes.enc $T/key.enc | base64 -w 64; echo "-----END TEE ENCRYPTED KEY-----"; } > "$3"
+echo "Wrote $3, only this device can import it"

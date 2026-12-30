@@ -437,6 +437,23 @@ static TEE_Result ree_fs_write_primitive(struct tee_file_handle *fh, size_t pos,
 	return out_of_place_write(fdp, pos, buf_core, buf_user, len);
 }
 
+/*
+ * The first object keeps file number 0. Only a clear "not found" counts as
+ * no: after any other error the objects may well be there.
+ */
+static bool ree_fs_has_objects(void)
+{
+	struct tee_fs_dirfile_fileh dfh = { };
+	TEE_Result res = TEE_SUCCESS;
+	int fd = -1;
+
+	res = tee_fs_rpc_open_dfh(OPTEE_RPC_CMD_FS, &dfh, &fd);
+	if (!res)
+		tee_fs_rpc_close(OPTEE_RPC_CMD_FS, fd);
+
+	return res != TEE_ERROR_ITEM_NOT_FOUND;
+}
+
 static TEE_Result ree_fs_open_primitive(bool create, uint8_t *hash,
 					uint32_t min_counter,
 					const TEE_UUID *uuid,
@@ -477,9 +494,11 @@ out:
 			tee_fs_rpc_close(OPTEE_RPC_CMD_FS, fdp->fd);
 		/*
 		 * Remove the file if hash is NULL and min_counter is 0,
-		 * as it is not yet rollback-protected
+		 * as it is not yet rollback-protected. Without it all objects
+		 * are lost, so never do that after an error, for example a
+		 * failed read, while there are objects.
 		 */
-		if (create || (!hash && !min_counter)) {
+		if (create || (!hash && !min_counter && !ree_fs_has_objects())) {
 			DMSG("Remove corrupt file");
 			tee_fs_rpc_remove_dfh(OPTEE_RPC_CMD_FS, dfh);
 		}
@@ -647,6 +666,10 @@ static TEE_Result open_dirh(struct tee_fs_dirfile_dirh **dirh)
 				return TEE_ERROR_SECURITY;
 			}
 			DMSG("dirf.db not found, initializing with a non-zero monotonic counter");
+		}
+		if (ree_fs_has_objects()) {
+			EMSG("dirf.db not found, but there are objects");
+			return TEE_ERROR_SECURITY;
 		}
 		return tee_fs_dirfile_open(true, NULL, min_counter,
 					   &ree_dirf_ops, dirh);

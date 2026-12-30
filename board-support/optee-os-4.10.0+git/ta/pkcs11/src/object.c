@@ -609,6 +609,9 @@ enum pkcs11_rc entry_find_objects_init(struct pkcs11_client *client,
 
 		if (!obj->attributes) {
 			rc = load_persistent_object_attributes(obj);
+			/* A lost or damaged object must not hide the others */
+			if (rc == PKCS11_RV_NOT_FOUND)
+				continue;
 			if (rc) {
 				rc = PKCS11_CKR_GENERAL_ERROR;
 				goto out;

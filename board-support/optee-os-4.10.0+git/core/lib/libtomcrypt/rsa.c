@@ -406,6 +406,7 @@ TEE_Result sw_crypto_acipher_rsaes_decrypt(uint32_t algo,
 	case CRYPT_PK_INVALID_PADDING:
 	case CRYPT_INVALID_PACKET:
 	case CRYPT_PK_INVALID_SIZE:
+	case CRYPT_ERROR:
 		EMSG("rsa_decrypt_key_ex() returned %d", ltc_res);
 		res = TEE_ERROR_BAD_PARAMETERS;
 		goto out;

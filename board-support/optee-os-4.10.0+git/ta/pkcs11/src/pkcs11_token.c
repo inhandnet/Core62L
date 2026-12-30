@@ -961,6 +961,7 @@ inited:
 		    unregister_persistent_object(token, obj->uuid))
 			TEE_Panic(0);
 
+		token_invalidate_object_handles(obj);
 		cleanup_persistent_object(obj, token);
 	}
 

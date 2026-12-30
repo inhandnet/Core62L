@@ -1,0 +1,37 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Source: https://github.com/latchset/pkcs11-provider.git
+
+Files: *
+Copyright: 2022-2023 Red Hat
+           2022 Internet Systems Consortium, Inc
+           2022 Dmitry Belyavskiy <beldmit@gmail.com>
+           2022 Doug Engert <deengert@gmail.com>
+           2022 Holger Dengler <dengler@linux.ibm.com>
+           2022-2023 Jakub Jelen <jjelen@redhat.com>
+           2022 Ondřej Surý <ondrej@isc.org>
+           2022 Petr Menšík <pemensik@redhat.com>
+           2022-2023 Simo Sorce <simo@redhat.com>
+           2022 Timo Teräs <timo.teras@iki.fi>
+           2023 Clemens Lang <cllang@redhat.com>
+           2023 Daiki Ueno <dueno@redhat.com>
+           2023 Michael Baentsch
+           2023 Sahana Prasad <sahana@redhat.com>
+License: Apache-2.0
+
+Files: src/pkcs11.h
+Copyright: 2023 Public Domain
+License: LicenseRef-Public-Domain-PKCS11-Headers
+ This file is in the Public Domain
+
+Files: debian/*
+Copyright: 2023 Luca Boccassi <bluca@debian.org>
+License: Apache-2.0
+
+License: Apache-2.0
+ Licensed under the Apache License 2.0 (the "License").  You may not use
+ this file except in compliance with the License.  You can obtain a copy
+ in the file LICENSE in the source distribution or at
+ https://www.openssl.org/source/license.html
+ .
+ On Debian systems, the complete text of the Apache 2.0 License
+ can be found in `/usr/share/common-licenses/Apache-2.0'

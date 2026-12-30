@@ -1,0 +1,26 @@
+# OpenSSL uses private keys stored in OP-TEE. The build adds the sections below to openssl.cnf,
+# so every program that uses the OpenSSL of the system can do it. tee-key and tee-proxy read this
+# file and also work if openssl.cnf was replaced.
+# Only private key operations go to OP-TEE. Everything else stays in OpenSSL.
+openssl_conf = openssl_init
+.include /etc/ssl/openssl.cnf
+
+[openssl_init]
+providers = provider_sect
+
+[provider_sect]
+default = default_sect
+pkcs11 = pkcs11_sect
+
+[default_sect]
+activate = 1
+
+[pkcs11_sect]
+# From filesystem/pkcs11-provider. The one of Debian also puts the public key of each TLS server
+# into OP-TEE, a program that connects again and again fills its memory.
+module = /usr/lib/aarch64-linux-gnu/ossl-modules/pkcs11-tee.so
+pkcs11-module-path = /usr/lib/aarch64-linux-gnu/libckteec.so.0
+pkcs11-module-block-operations = digest
+# "openssl pkey -in pkcs11:... -out key.pem" writes a reference to the key, not the key
+pkcs11-module-encode-provider-uri-to-pem = true
+activate = 1

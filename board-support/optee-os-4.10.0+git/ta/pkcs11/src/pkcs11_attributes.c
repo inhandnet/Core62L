@@ -8,6 +8,7 @@
 #include <inttypes.h>
 #include <mbedtls/asn1write.h>
 #include <mbedtls/ecp.h>
+#include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
 #include <pkcs11_ta.h>
 #include <stdlib.h>
@@ -2541,8 +2542,8 @@ static enum pkcs11_rc set_private_key_data_rsa(struct obj_attrs **head,
 	}
 
 	rsa = mbedtls_pk_rsa(pk);
-	if (!rsa) {
-		rc = PKCS11_CKR_GENERAL_ERROR;
+	if (!rsa || mbedtls_rsa_check_privkey(rsa)) {
+		rc = PKCS11_CKR_WRAPPED_KEY_INVALID;
 		goto out;
 	}
 
@@ -2648,6 +2649,102 @@ out:
 	return rc;
 }
 
+static enum pkcs11_rc set_private_key_data_ec(struct obj_attrs **head,
+					      void *data, size_t key_size)
+{
+	enum pkcs11_rc rc = PKCS11_CKR_WRAPPED_KEY_INVALID;
+	mbedtls_pk_context pk = { };
+	mbedtls_ecp_keypair *ec = NULL;
+	mbedtls_ecp_group grp = { };
+	mbedtls_ecp_point q = { };
+	mbedtls_mpi d = { };
+	const char *oid = NULL;
+	size_t oid_len = 0;
+	uint8_t params[2 + 16] = { };	/* DER of a named curve OID */
+	uint32_t params_size = 0;
+	uint32_t given_size = 0;
+	void *given = NULL;
+	uint8_t *value = NULL;
+	size_t value_size = 0;
+
+	mbedtls_pk_init(&pk);
+	mbedtls_ecp_group_init(&grp);
+	mbedtls_ecp_point_init(&q);
+	mbedtls_mpi_init(&d);
+
+	if (mbedtls_pk_parse_key(&pk, data, key_size, NULL, 0, mbd_rand,
+				 NULL)) {
+		rc = PKCS11_CKR_ARGUMENTS_BAD;
+		goto out;
+	}
+
+	ec = mbedtls_pk_ec(pk);
+	if (!ec || mbedtls_ecp_export(ec, &grp, &d, &q) ||
+	    mbedtls_ecp_check_privkey(&grp, &d) ||
+	    mbedtls_oid_get_oid_by_ec_grp(grp.id, &oid, &oid_len) ||
+	    oid_len > sizeof(params) - 2)
+		goto out;
+
+	params[0] = MBEDTLS_ASN1_OID;
+	params[1] = oid_len;
+	TEE_MemMove(params + 2, oid, oid_len);
+	params_size = oid_len + 2;
+	if (!ec_params2tee_keysize(params, params_size)) {
+		rc = PKCS11_CKR_CURVE_NOT_SUPPORTED;
+		goto out;
+	}
+
+	/* The template may name the curve, which must then match the key */
+	if (!get_attribute_ptr(*head, PKCS11_CKA_EC_PARAMS, &given,
+			       &given_size) && given_size) {
+		if (given_size != params_size ||
+		    TEE_MemCompare(given, params, params_size)) {
+			rc = PKCS11_CKR_TEMPLATE_INCONSISTENT;
+			goto out;
+		}
+	} else {
+		rc = remove_empty_attribute(head, PKCS11_CKA_EC_PARAMS);
+		if (rc && rc != PKCS11_RV_NOT_FOUND)
+			goto out;
+		rc = add_attribute(head, PKCS11_CKA_EC_PARAMS, params,
+				   params_size);
+		if (rc)
+			goto out;
+	}
+
+	rc = remove_empty_attribute(head, PKCS11_CKA_VALUE);
+	if (rc && rc != PKCS11_RV_NOT_FOUND)
+		goto out;
+
+	value_size = ROUNDUP_DIV(grp.nbits, 8);
+	value = TEE_Malloc(value_size, TEE_MALLOC_FILL_ZERO);
+	if (!value) {
+		rc = PKCS11_CKR_DEVICE_MEMORY;
+		goto out;
+	}
+	if (mbedtls_mpi_write_binary(&d, value, value_size)) {
+		rc = PKCS11_CKR_WRAPPED_KEY_INVALID;
+		goto out;
+	}
+	rc = add_attribute(head, PKCS11_CKA_VALUE, value, value_size);
+	if (rc)
+		goto out;
+
+	/* Private key operations of the TEE API also need the public point */
+	rc = create_ec_priv_key_hidden_attributes(head, *head,
+						  PKCS11_FUNCTION_IMPORT);
+
+out:
+	if (value)
+		TEE_MemFill(value, 0, value_size);
+	TEE_Free(value);
+	mbedtls_pk_free(&pk);
+	mbedtls_ecp_group_free(&grp);
+	mbedtls_ecp_point_free(&q);
+	mbedtls_mpi_free(&d);
+	return rc;
+}
+
 enum pkcs11_rc set_key_data(struct obj_attrs **head, void *data,
 			    size_t key_size)
 {
@@ -2657,6 +2754,8 @@ enum pkcs11_rc set_key_data(struct obj_attrs **head, void *data,
 	case PKCS11_CKO_PRIVATE_KEY:
 		if (get_key_type(*head) == PKCS11_CKK_RSA)
 			return set_private_key_data_rsa(head, data, key_size);
+		if (get_key_type(*head) == PKCS11_CKK_EC)
+			return set_private_key_data_ec(head, data, key_size);
 		break;
 	default:
 		return PKCS11_CKR_GENERAL_ERROR;

@@ -32,6 +32,10 @@ rauc-service
 squashfs-tools
 openssh-server
 openssh-sftp-server
+tee-supplicant
+libckteec0t64
+opensc
+pkcs11-provider
 libpam-pwquality
 cracklib-runtime
 rsyslog

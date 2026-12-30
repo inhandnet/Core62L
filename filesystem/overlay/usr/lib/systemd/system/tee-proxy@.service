@@ -1,0 +1,22 @@
+# Mutual TLS for programs that cannot use a key in OP-TEE themselves. The program
+# connects without TLS to ADDRESS:PORT, this service adds TLS and the device certificate.
+# Copy /etc/tee-proxy/example.conf to NAME.conf, then: systemctl enable --now tee-proxy@NAME
+[Unit]
+Description=Mutual TLS with a key in OP-TEE (%i)
+# Not Requires=: a stop of tee-supplicant would also end this service.
+Wants=tee-supplicant.service
+After=tee-supplicant.service network.target
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=/etc/tee-proxy/%i.conf
+Environment=OPENSSL_CONF=/etc/ssl/openssl-tee.cnf
+ExecStart=/usr/bin/socat TCP-LISTEN:${PORT},bind=${ADDRESS},fork,reuseaddr,nodelay,keepalive \
+    OPENSSL:${SERVER},cert=${CERT},key=${KEY},cafile=${CA},nodelay,keepalive
+Restart=always
+RestartSec=2
+# socat ends with 143 when it is stopped.
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

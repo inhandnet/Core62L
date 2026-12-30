@@ -26,6 +26,29 @@ GitHub Actions builds every release from source. Only the release owner can crea
 - If a job fails, rerun it. The tag stays in place. A code change needs a new tag.
 - Do not enter serial numbers, addresses or tester names in the workflow inputs.
 
+## A/B checks for OP-TEE and reset support
+
+- The release workflow invokes [ci-build-release.sh](scripts/ci-build-release.sh),
+  which clears `LOADER_VERSION` and runs [build-ab.sh](scripts/build-ab.sh).
+  Check that both A/B build scripts default to `1.0.14` and the OTA bundle
+  carries that version. For upgrades with the same signing key the loader
+  version must increase to install a changed BL32. Ordinary component CI
+  runs the standalone SD build.
+- Review the Debian LFS archive, its digest, package list and enabled units.
+  Include the [provider manifest, patch and notices](filesystem/pkcs11-provider)
+  and the matching ARM64 overlay binary. Keep generated certificates, test
+  identities, private keys and device data out of the checkout and release.
+- Run `python3 -IB tests/test_tee_key.py`, `python3 -IB tests/test_factory_reset.py`
+  and `python3 -IB scripts/test-ab.py`. The image build checks the embedded
+  application, provider digest and signed initramfs against the checkout.
+- On a test device running the exact candidate, check `tee-key status` and
+  [mutual TLS](README.md#95-device-keys-and-certificates-in-op-tee). Verify
+  a test key and certificate pair before storing the certificate. Read the
+  certificate back by URI and check that the server requires client credentials.
+- Check `sudo somctl factory-reset --help` without requesting a reset. Record
+  a real reset separately only if authorized and performed. Help output
+  alone does not verify formatting or persistence.
+
 ## Release files
 
 | File | Content |

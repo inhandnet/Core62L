@@ -43,11 +43,13 @@ Board support package for the InHand Core62L system on module (SOM) and the Core
   - [7.2 Network and Status Commands](#72-network-and-status-commands)
   - [7.3 Startup Messages](#73-startup-messages)
 - [8. System Updates](#8-system-updates)
+  - [8.1 Factory Reset](#81-factory-reset)
 - [9. Security Configuration](#9-security-configuration)
   - [9.1 Policy](#91-policy)
   - [9.2 Signing Keys](#92-signing-keys)
   - [9.3 Replace Keys on Deployed Systems](#93-replace-keys-on-deployed-systems)
   - [9.4 Factory Provisioning](#94-factory-provisioning)
+  - [9.5 Device Keys and Certificates in OP-TEE](#95-device-keys-and-certificates-in-op-tee)
 - [10. Hardware Reference](#10-hardware-reference)
 - [11. Standalone SD Development Image](#11-standalone-sd-development-image)
   - [11.1 Build the Components](#111-build-the-components)
@@ -70,7 +72,7 @@ Check [Releases](https://github.com/inhandnet/Core62L/releases) for the hardware
 - **Linux kernel**: TI Linux RT 6.18.38 with Core62L device trees
 - **Root filesystem**: Debian 13 (arm64) with Wi-Fi, Bluetooth, cellular, CAN, GPIO and Docker support
 - **Firmware images**: SD installer, eMMC image and signed A/B update bundle
-- **Security**: Signed boot chain, dm-verity, configurable login policy and audit log
+- **Security**: Signed boot chain, dm-verity, OP-TEE device keys, configurable login policy and audit log
 
 ### 1.2 Directory Structure
 
@@ -95,10 +97,10 @@ The build entry points are in `scripts/`. This SDK has no top-level Makefile.
 
 | Item | Version | Where to check |
 | --- | --- | --- |
-| Firmware | `V1.0.0` | File name, `/etc/som-release` or `sudo somctl status` |
-| U-Boot | `2026.01-core62l-1.0.0` | First lines on the serial console |
+| Firmware | `V1.0.2-dev17` | File name, `/etc/som-release` or `sudo somctl status` |
+| U-Boot | `2026.01-core62l-1.0.14` | First lines on the serial console |
 
-`VER` sets the firmware version. `LOADER_VERSION` sets the U-Boot suffix and defaults to `1.0.0`. Local test builds can add a `-devN` suffix, for example `V1.0.0-dev1`.
+`VER` sets the firmware version. `LOADER_VERSION` sets the U-Boot suffix and defaults to `1.0.14`. The `-devN` suffix in the examples identifies a local development build.
 
 ---
 
@@ -177,6 +179,8 @@ sudo bash filesystem/debian/build.sh "$HOME/som-inputs/new-base.tar.zst"
 ```
 
 Debian packages change over time, so a new archive has a different digest. Review its accounts, permissions, firmware and licenses before updating `base.sha256`. Do not change the digest only to pass the check.
+
+The A/B build also verifies the [OpenSSL PKCS#11 provider](filesystem/pkcs11-provider) in the overlay. The pinned module is included in the checkout.
 
 ---
 
@@ -298,7 +302,7 @@ bash scripts/check-components.sh "$OUT"
 
 ### 5.1 Build the Firmware
 
-The SDK is signed with the public TI `custMpk` development key by default. Without `KEYS`, the build uses it for the boot chain, the FIT images and RAUC. OP-TEE trusted applications use a separate key. The profile is stored in `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`.
+The SDK is signed with the public TI `custMpk` development key by default. Without `KEYS`, the build uses it for the boot chain, the FIT images and RAUC. The OP-TEE build takes a separate TA public key. The boot chain verifies the embedded PKCS#11 application as part of BL32. The profile is stored in `${XDG_CACHE_HOME:-$HOME/.cache}/core62l/ti-dev`.
 
 > **Security note:** The TI development private key is public and cannot prove who built the firmware. Use the default images for evaluation and development. Before shipping a product, set your own keys as described in [Section 9.2](#92-signing-keys). Never use the TI key for production or eFuse programming.
 
@@ -310,7 +314,7 @@ export CROSS_COMPILE="$PWD/out/compiler/arm-gnu-toolchain-15.2.rel1-x86_64-aarch
 export RAUC="$PWD/out/rauc/bin/rauc"
 unset BASE KEYS BUILD_DIR FACTORY_RECORD POLICY SDFLASH_LEGACY_PREFIX LOADER_VERSION
 export OUT="$HOME/som-build-01"
-export VER=V1.0.0 JOBS=4
+export VER=V1.0.2-dev17 JOBS=4
 bash scripts/build-ab.sh
 (cd "$OUT/build/package/images" && sha256sum -c SHA256SUMS)
 ```
@@ -373,7 +377,7 @@ An empty slot or a data card does not affect eMMC boot. If the installer signatu
 Use this method when the eMMC is empty or its loader does not check the SD card. The steps apply only to Core62L-EVM V1.0 with a 2×20 J10 header and default eMMC boot. Check the carrier documentation if your board differs.
 
 1. Disconnect power. Counting from the pins 1 and 2 end of J10, place a jumper on the 15th pair, **pins 29–30**. This sets BOOTMODE[9] high. Leave the other jumpers in place.
-2. Insert the card and power on. Check for U-Boot `1.0.0` and these lines:
+2. Insert the card and power on. Check for U-Boot `1.0.14` and these lines:
 
    ```
    Trying to boot from MMC2
@@ -407,7 +411,7 @@ The eMMC layout is defined in [layout.toml](layout/layout.toml):
 | `boot_b` | 432 MiB | 32 MiB | Signed FIT for slot B |
 | `rootfs_b` | 464 MiB | 384 MiB | Read-only EROFS and dm-verity data for slot B |
 | `audit` | 848 MiB | 32 MiB | Audit log |
-| `persist` | 880 MiB | 32 MiB | Persistent system data |
+| `persist` | 880 MiB | 32 MiB | Persistent system data and encrypted OP-TEE objects |
 | `userdata` | 912 MiB | Remaining space | Writable system layer and user data |
 
 The initial image lists only `loader` in its partition table. U-Boot adds the other partitions at first boot. Slot A starts as the confirmed system and slot B starts empty.
@@ -478,7 +482,7 @@ U-Boot has networking disabled. It reads the serial number and Ethernet addresse
 Updates use [RAUC](https://rauc.io/). `rauc install` writes the bundle to the inactive slot. The new version starts after a separate reboot:
 
 ```bash
-sudo rauc install /path/to/Core62L-V1.0.1.raucb
+sudo rauc install /path/to/Core62L-V1.0.2-dev17.raucb
 sudo reboot
 ```
 
@@ -494,7 +498,27 @@ The new slot is confirmed only when setup is complete, the mounts work and dm-ve
 
 - The default policy rejects firmware older than the running version. SDFLASH does not apply this limit.
 - An older standalone SD system cannot install the `.raucb` file directly.
-- The shared loader is replaced only when the bundle has a higher `LOADER_VERSION`.
+- With the same signing key, the shared loader is replaced only when the bundle has a higher `LOADER_VERSION`.
+
+To add OP-TEE key support to an older installation, use the same signing chain and a higher loader version. BL32 contains the PKCS#11 trusted application. Run a full build in a new `OUT` before using `images` again.
+
+### 8.1 Factory Reset
+
+The V1.0.1 release lacks this feature. Use an eMMC A/B build that includes the reset command and matching initramfs. Run `sudo somctl factory-reset --help` to check availability safely.
+
+> **Data loss.** Back up your files off the board and remove the SDFLASH card. A reset reformats `/userdata`. It removes local accounts, network settings, SSH host keys, installed software, Docker data and all other changes in the writable layer. Both firmware slots, `/persist` and `/audit` are kept. This operation does not securely erase the device.
+
+Wait for the current slot to be confirmed and all updates to finish. Sign in as an administrator on the board to request a reset.
+
+```bash
+sudo somctl factory-reset
+```
+
+Press Enter to cancel. Enter `y` to confirm and reboot immediately. The system checks the slot and the original filesystem UUID, consumes the request and formats the partition before mounting it. Leave power connected until setup finishes. If startup fails, verify that `/persist` is mounted and `/persist/.som-factory-reset` is absent before writing new data. A pending file could trigger a reset on the next boot.
+
+Follow [First Login](#71-first-login) on a trusted network or the serial console. The original `sysconfig.txt` is normally gone, so the default account is `debian` and you must change the initial password. Check the new SSH fingerprint on the console before reconnecting. Run `sudo somctl audit` and look for `factory-reset result=done` for this boot. A request alone does not confirm success. A `cancelled` result means the request was withdrawn. If you see `failed`, check the partitions and audit log before retrying.
+
+**A reset leaves the device identity active.** The new initial account joins the `tee` group and can sign with existing [OP-TEE device keys](#95-device-keys-and-certificates-in-op-tee). Before transferring or retiring a device, revoke its credentials on the server and arrange separate removal of the stored keys.
 
 ---
 
@@ -548,6 +572,124 @@ The [sdk-security.py](scripts/sdk-security.py) tool also provides:
 Provisioning is disabled in standard builds. It requires separate approval, a dedicated full build, non-test keys and an external `FACTORY_RECORD`.
 
 > **Warning:** Locking the device is irreversible. Validate power, reset, device type and recovery on dedicated hardware first.
+
+### 9.5 Device Keys and Certificates in OP-TEE
+
+Use an eMMC A/B development build from this branch. The V1.0.1 release and the standalone SD image lack these commands. Try mutual TLS on a trusted network. Use test keys only on unlocked chips.
+
+```text
+Linux application (curl)
+  ├─ ca.crt          → verify the server certificate
+  ├─ certificate URI → OpenSSL reads the device certificate from OP-TEE for the server
+  └─ client-01.pem   → OpenSSL → PKCS#11 → OP-TEE signs with the private key
+                                            └─ tee-supplicant stores ciphertext in /persist/tee
+```
+
+`client-01.pem` contains a private key reference. Copying it cannot back up the private key. The encrypted objects in `/persist/tee` are bound to this device. **Only authorize trusted users.** Both `root` and members of `tee` can use existing device keys for signing and manage stored objects. Group membership gives access to all keys on the token.
+
+**Before starting, check permissions on the board as `debian`.** A fresh installation adds the first account to `tee`. An OTA update can preserve an older account without that membership.
+
+```bash
+getent group tee
+id -nG
+```
+
+- If `getent` prints no entry, stop. On the board, an administrator should check `sudo systemctl status tee-supplicant --no-pager`, `findmnt /persist` and `ls -l /dev/tee0`. Verify that the firmware and loader support OP-TEE. Fix the service or installation before continuing. Keep the device node permissions restricted.
+- If `id -nG` lists `tee`, skip the account change. If the group exists but the current session lacks it, check `id -nG debian`. If that already lists `tee`, just sign out and sign back in.
+- Only if the account lacks membership and is authorized to use all device keys, run the following command on the board as an administrator.
+
+```bash
+sudo usermod -aG tee debian
+```
+
+Sign out of the old session and log in again as `debian`. Check that `id -nG` now lists `tee` and `tee-key status` reports `tee-supplicant: active` before sending a private key.
+
+**1. Computer, terminal 1, regular user.** Install OpenSSL 3 and the OpenSSH client. Copy the scripts from [filesystem/tee-examples](filesystem/tee-examples) into an empty directory only you can access. Run one command there. Throughout this section replace `192.0.2.1` with the computer's address and `192.0.2.2` with the board's address.
+
+Linux terminal
+
+```bash
+bash test-server.sh 192.0.2.1
+```
+
+Windows Command Prompt (Git for Windows includes OpenSSL)
+
+```bat
+test-server.bat 192.0.2.1
+```
+
+Leave the server running when you see `Waiting for the device`. Allow TCP port 8443 from the board. The script generates test credentials in `certs`. Keep `ca.key` and `server.key` on the computer.
+
+**2. Computer, terminal 2, regular user, same directory.** In Windows Command Prompt or a Linux terminal, verify the SSH host fingerprint and check the board before sending a private key.
+
+```bash
+ssh debian@192.0.2.2 "tee-key status && tee-key list"
+```
+
+Check that the service is `active` and `client-01` is absent from the key list. Transfer the test identity once. Run one line at a time and stop on error.
+
+```bash
+ssh debian@192.0.2.2 "mkdir -m 700 tee-demo /dev/shm/tee-demo"
+scp certs/device.key debian@192.0.2.2:/dev/shm/tee-demo/
+scp certs/device.crt certs/ca.crt update-cert.sh debian@192.0.2.2:tee-demo/
+ssh debian@192.0.2.2
+```
+
+**3. Board, `debian` account.** Import the temporary key from `/dev/shm`, remove the board's plaintext copy, verify the key pair and store the single device certificate. The computer retains its test key. Import accepts unencrypted PEM or DER keys for EC P-256, P-384, P-521 and RSA 2048, 3072, 4096.
+
+```bash
+cd ~/tee-demo &&
+tee-key import client-01 /dev/shm/tee-demo/device.key &&
+shred -u /dev/shm/tee-demo/device.key &&
+tee-key test client-01 device.crt &&
+tee-key cert client-01 device.crt &&
+tee-key list
+```
+
+The `client-01` row should end in `certificate`. If import fails, remove the temporary plaintext copy from `/dev/shm/tee-demo`. Never reimport an existing key. If only its certificate is missing, confirm the identity and run `tee-key test client-01 device.crt && tee-key cert client-01 device.crt` in `~/tee-demo`.
+
+**4. Board, `debian` account.** Read the certificate from OP-TEE and pass it to curl for mutual TLS. This version of curl cannot use the certificate URI directly with `--cert`. If an older OpenSSL configuration is still active after an upgrade, first run `export OPENSSL_CONF=/etc/ssl/openssl-tee.cnf` in this terminal.
+
+```bash
+cd ~/tee-demo && openssl x509 -in 'pkcs11:token=device;object=client-01;type=cert' |
+  curl -sS --cacert ca.crt --cert /dev/stdin --key client-01.pem \
+  -o /dev/null -w '%{http_code}\n' https://192.0.2.1:8443/
+```
+
+Expect `200`. In the same board terminal, try connecting without client credentials.
+
+```bash
+curl -sS --cacert ca.crt -o /dev/null -w '%{http_code}\n' https://192.0.2.1:8443/
+```
+
+The server should reject the connection with `certificate required`. Press Ctrl+C in terminal 1 to stop the server. Next time start it in the same directory and repeat step 4. Use a separate directory and identity for each board.
+
+**Optional C client.** Keep the test server running or restart it in the original directory. On a Debian 13 arm64 development machine with GCC, `libcurl4-openssl-dev` and `libssl-dev`, run these commands as a regular user from [filesystem/tee-examples](filesystem/tee-examples). The standard board image lacks a compiler.
+
+```bash
+gcc -Wall -O2 https-tee.c -o https-tee -lcurl -lcrypto &&
+scp https-tee debian@192.0.2.2:tee-demo/
+```
+
+On the board as `debian`, pass the HTTPS URL, server CA, key name and private key reference, in that order.
+
+```bash
+cd ~/tee-demo && ./https-tee https://192.0.2.1:8443/ ca.crt client-01 client-01.pem
+```
+
+[https-tee.c](filesystem/tee-examples/https-tee.c) reads the certificate from OP-TEE by URI and passes it to libcurl in memory. It uses `client-01.pem` for signing. Expect `OP-TEE certificate: client-01` followed by `HTTP 200`.
+
+**Renew a certificate.** On the board as `debian`, work in `~/tee-demo`. Confirm the new identity and permissions on the server. Save the single new PEM device certificate as `new.crt`. The test CA signs both server and client certificates. For deployment, pass the trusted client CA to this script.
+
+```bash
+bash update-cert.sh client-01 new.crt ca.crt device.crt
+```
+
+The script checks the trust chain, validity, purpose, key pair and previous certificate. It saves the old certificate as `device.crt.bak`, stores the new certificate, reads it back by URI and updates `device.crt` after comparison. Reload the application and retest. `tee-key cert` itself removes the previous certificate before writing and skips the key pair check. If interrupted, keep the backup and check both copies.
+
+**Other options.** On the board, `tee-key new client-02 /CN=device-02` generates a private key and signing request. Use `tee-key csr client-02 /CN=device-02 -o renew.csr` to renew. For encrypted import, run `tee-key transport` on the board. Verify the transport public key and copy it to a Linux computer. Run `bash tee-encrypt transport.pem certs/device.key device.enc`, then transfer `device.enc` back to that board for `import`. Run `tee-key` for the full command list.
+
+A [factory reset](#81-factory-reset) preserves the keys and certificates stored in OP-TEE. To keep using this identity, restore the references, CA and application settings. Revoke the identity on the server before transferring ownership. `tee-key reset` permanently erases the entire secure store.
 
 ---
 
